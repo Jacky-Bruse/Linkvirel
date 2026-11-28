@@ -317,6 +317,20 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 
 GHCR workflow 构建 `linux/amd64,linux/arm64`：PR 只构建不发布；默认分支和 `v*` tag 推送可发布，手动执行仅在显式勾选 `publish` 时发布。镜像名从当前仓库自动转成小写 `ghcr.io/<owner>/<repository>`，不硬编码第三方镜像命名空间。
 
+### GHCR 推送权限
+
+Docker 工作流使用仓库的 `GITHUB_TOKEN`，并声明 `packages: write`；无需在源码或配置中填写个人 token。
+
+如果推送报 `permission_denied: write_package`，尤其是删除并重建过同名仓库后，需要检查现有镜像包的授权：
+
+1. 打开账户 Packages 中的 `linkvirel`，进入 **Package settings**。
+2. 在 **Manage Actions access** 中添加当前 `youshandefeiyang/Linkvirel` 仓库，角色设为 **Write**。
+3. 如需恢复包与源码的关联，在包页面 **Connect repository** 选择当前仓库；已有包连接后，按需要明确启用 **Inherit access from repository**。
+4. 重新运行失败的 Docker 工作流，或手动运行并勾选 `publish`。
+
+镜像包可独立于仓库保留。连接源码仓库与授予 Actions 访问权是两项设置；仅增加工作流权限或升级 Actions 不会自动恢复已有包的授权。
+
+
 ## 许可证
 
 Linkvirel 采用 [MIT 许可证](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/LICENSE)，项目版权为 `Copyright (c) 2026 youshandefeiyang`。
