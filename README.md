@@ -260,6 +260,8 @@ curl -I -L --max-redirs 5 -A 'Stash/5.0.0' http://127.0.0.1:28765/demo
 
 ## 构建与验证
 
+`make release` 或 `bash scripts/build.sh` 在 Linux 默认选择本机架构的 musl target；需要对应 Rust target 和 musl 链接工具链。可用 `make release TARGET=aarch64-unknown-linux-musl` 显式指定目标，产物位于 `target/<target>/release/`，构建后自动校验二进制结构。开发与测试命令中的 `cargo build --release` 使用宿主工具链，不用于分发 Linux 可移植二进制。
+
 Ubuntu Redis 可执行入口回归说明见 [CI 修复记录](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/docs/ci-executable-resolution.md)。
 
 ```bash
@@ -296,7 +298,7 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 
 `Rust CI` 执行格式、Clippy、单元测试、配置测试、真实 Redis 黑盒测试和独立二进制资源测试，并在 Linux amd64/arm64 原生构建。
 
-`Build Release Binaries` 在 `v*` tag 推送或手动填写 `release_tag` 时构建。已有 tag 会解析到其实际 commit，全部目标 checkout 同一 SHA；新 tag 使用手动选择的 revision，发布前再检查 tag 没有被移到其他 commit。所有六个目标成功、产物数量完整且每个 SHA256 校验通过后，才发布 Release。
+`Build Release Binaries` 在 `main` 分支推送时自动构建六个平台，产物从对应 Actions 运行的 Artifacts 下载。只有 `v*` tag 推送或手动填写 `release_tag` 才发布 GitHub Release。已有 tag 会解析到其实际 commit，全部目标 checkout 同一 SHA；新 tag 使用手动选择的 revision，发布前再检查 tag 没有被移到其他 commit。所有六个目标成功、产物数量完整且每个 SHA256 校验通过后，才发布 Release。
 
 | 固定产物名 | 实际运行目标 |
 | --- | --- |
@@ -306,6 +308,8 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 | `Linkvirel-windows-amd64-musl.exe` | `x86_64-pc-windows-msvc`，静态 CRT |
 | `Linkvirel-macos-amd64-musl` | `x86_64-apple-darwin` |
 | `Linkvirel-macos-arm64-musl` | `aarch64-apple-darwin` |
+
+三个 Linux 产物均显式使用 musl target 和静态 CRT；上传与发布前检查 ELF 架构，拒绝动态加载器和外部共享库依赖。测试用宿主二进制不作为下载产物上传。
 
 每个二进制都有独立 `.sha256` 文件。`musl` 仅适用于三个 Linux ABI；Windows/macOS 的文件名按约定保留该后缀，并不使用 musl。六平台 workflow 的配置不等于所有平台已经在本地构建或运行验证，实际结果以对应 GitHub runner 为准。
 

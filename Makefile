@@ -4,7 +4,7 @@ all: release
 build:
 	cargo build --locked
 release:
-	cargo build --release --locked
+	bash scripts/build.sh $(TARGET)
 fmt:
 	cargo fmt --all -- --check
 lint:

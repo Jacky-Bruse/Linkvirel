@@ -7,6 +7,7 @@ on:
         required: true
         type: string
   push:
+    branches: [main]
     tags: ['v*']
 permissions:
   contents: read
@@ -28,7 +29,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
         run: |
+          if [[ "$EVENT_NAME" == push && "$REF_TYPE" == branch ]]; then
+            printf 'tag=\nsha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           [[ "$RELEASE_TAG" =~ ^v[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || { echo 'Invalid release tag'; exit 1; }
           git check-ref-format "refs/tags/$RELEASE_TAG"
           if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
@@ -49,12 +55,15 @@ jobs:
         include:
           - target: x86_64-unknown-linux-musl
             image: x86_64-musl
+            platform: linux/amd64
             artifact: Linkvirel-linux-amd64-musl
           - target: armv7-unknown-linux-musleabihf
             image: armv7-musleabihf
+            platform: linux/arm/v7
             artifact: Linkvirel-linux-armv7-musl
           - target: aarch64-unknown-linux-musl
             image: aarch64-musl
+            platform: linux/arm64
             artifact: Linkvirel-linux-arm64-musl
     steps:
       - uses: actions/checkout@v7
@@ -63,7 +72,8 @@ jobs:
           persist-credentials: false
       - name: Build Linux musl
         run: |
-          docker run --rm -v "$PWD":/home/rust/src -w /home/rust/src \
+          docker run --rm -e RUSTFLAGS="-C target-feature=+crt-static" \
+            -v "$PWD":/home/rust/src -w /home/rust/src \
             ghcr.io/rust-cross/rust-musl-cross:${{ matrix.image }} \
             cargo build --release --locked --target ${{ matrix.target }}
       - name: Package and SHA256
@@ -73,7 +83,17 @@ jobs:
         run: |
           cp "target/$TARGET/release/Linkvirel" "$ARTIFACT"
           chmod +x "$ARTIFACT"
+          python3 scripts/verify_release_assets.py --binary "$ARTIFACT" --target "$TARGET"
           sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
+      - uses: docker/setup-qemu-action@v3
+      - name: Smoke test without glibc
+        env:
+          ARTIFACT: ${{ matrix.artifact }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          docker run --rm --network none --platform "$PLATFORM" \
+            -v "$PWD/$ARTIFACT":/Linkvirel:ro \
+            --entrypoint /Linkvirel alpine:3 --version
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
@@ -96,6 +116,8 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Verify Windows executable ABI
+        run: python scripts/verify_release_assets.py --binary target/x86_64-pc-windows-msvc/release/Linkvirel.exe --target x86_64-pc-windows-msvc
       - name: Package and SHA256
         shell: pwsh
         run: |
@@ -138,6 +160,7 @@ jobs:
         run: |
           cp "target/$TARGET/release/Linkvirel" "$ARTIFACT"
           chmod +x "$ARTIFACT"
+          python3 scripts/verify_release_assets.py --binary "$ARTIFACT" --target "$TARGET"
           shasum -a 256 "$ARTIFACT" > "$ARTIFACT.sha256"
       - uses: actions/upload-artifact@v7
         with:
@@ -149,6 +172,7 @@ jobs:
   publish:
     name: Publish all six verified binaries
     needs: [resolve, linux, windows, macos]
+    if: needs.resolve.outputs.tag != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write
