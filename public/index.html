@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Linkvirel 短链接工具">
+  <title>创建短链接 · Linkvirel</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <script src="/app.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#workspace">跳转到创建短链</a>
+  <div class="page-shell">
+    <header class="site-header">
+      <a class="brand" href="/" aria-label="Linkvirel 首页"><img src="/logo.svg" alt="" width="30" height="30"><span>Linkvirel</span></a>
+      <div class="header-right">
+        <nav class="header-nav" aria-label="项目链接">
+          <a href="https://github.com/youshandefeiyang/Linkvirel#api" target="_blank" rel="noopener noreferrer">文档</a>
+          <a href="https://github.com/youshandefeiyang/Linkvirel" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </nav>
+        <div class="theme-picker" role="group" aria-label="外观主题">
+          <button id="theme-light" type="button" aria-label="使用明亮模式" aria-pressed="false" title="明亮模式"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="3.25" stroke="currentColor" stroke-width="1.5"/><path d="M10 2v1.5M10 16.5V18M2 10h1.5m13 0H18M4.35 4.35 5.4 5.4m9.2 9.2 1.05 1.05m0-11.3L14.6 5.4m-9.2 9.2-1.05 1.05" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          <button id="theme-dark" type="button" aria-label="使用夜间模式" aria-pressed="false" title="夜间模式"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M17.2 11.8A7.5 7.5 0 0 1 8.2 2.8a7.5 7.5 0 1 0 9 9Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button id="theme-system" type="button" aria-label="跟随系统主题" aria-pressed="true" title="跟随系统"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="2.5" y="3" width="15" height="10.5" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M7 17h6m-3-3.5V17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+        </div>
+      </div>
+    </header>
+
+    <main id="workspace">
+      <h1>创建短链接</h1>
+      <form id="shorten-form" novalidate>
+        <div class="field">
+          <label for="long-url">原始链接</label>
+          <textarea id="long-url" name="longUrl" rows="4" maxlength="8192" placeholder="https://example.com/…" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="long-url-hint"></textarea>
+          <p class="field-hint" id="long-url-hint">支持 HTTP 和 HTTPS 链接。</p>
+        </div>
+        <div class="field">
+          <label for="short-key">自定义短码 <span class="optional">可选</span></label>
+          <div class="short-input-wrap"><span id="domain-prefix" class="domain-prefix" aria-hidden="true">/</span><input id="short-key" name="shortKey" maxlength="20" placeholder="留空自动生成" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="short-key-hint"></div>
+          <p class="field-hint" id="short-key-hint">最多 20 位，可使用字母、数字、- 和 _。</p>
+        </div>
+        <details class="access-options">
+          <summary>访问凭证 <span class="optional">按需填写</span><svg class="details-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div class="access-content"><label class="sr-only" for="api-token">API 访问凭证</label><input id="api-token" type="password" placeholder="API Key" autocomplete="off" spellcheck="false"><p class="field-hint">仅在当前页面使用，不保存到本机。</p></div>
+        </details>
+        <div id="form-error" class="form-error" role="alert" hidden></div>
+        <button id="submit-button" class="primary-button" type="submit"><span class="button-label">生成短链接</span><span class="spinner" aria-hidden="true"></span></button>
+      </form>
+
+      <section id="result-section" class="result-section" aria-labelledby="result-heading" hidden>
+        <h2 id="result-heading">已生成</h2>
+        <div class="result-main"><a id="result-link" href="#" target="_blank" rel="noopener noreferrer"></a><button id="copy-result" class="copy-button" type="button" aria-label="复制生成的短链接"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M12.5 4H5a1 1 0 0 0-1 1v7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>复制</span></button></div>
+      </section>
+      <p id="result-announcement" class="sr-only" role="status" aria-live="polite"></p>
+
+      <details id="history-section" class="history-section">
+        <summary>本机记录<svg class="details-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+        <div class="history-toolbar"><p>仅保存短链接，不保存原始地址。</p><button id="clear-history" class="text-button" type="button" hidden>清空记录</button></div>
+        <p id="history-empty" class="history-empty">暂无记录</p>
+        <ul id="history-list" class="history-list" aria-label="本机短链接历史" hidden></ul>
+      </details>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <noscript><p class="noscript-message">请启用 JavaScript，或调用 POST /short 接口。</p></noscript>
+</body>
+</html>

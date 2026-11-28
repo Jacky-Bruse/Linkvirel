@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Linkvirel</title>
+  <desc id="desc">An original interlocking L and V mark, expressing a direct and flowing connection.</desc>
+  <defs>
+    <linearGradient id="surface" x1="20" y1="10" x2="140" y2="154" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5478F5"/>
+      <stop offset="1" stop-color="#2848CA"/>
+    </linearGradient>
+    <linearGradient id="connection" x1="74" y1="49" x2="122" y2="110" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C2FAE7"/>
+      <stop offset="1" stop-color="#70E3C0"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="150" height="150" rx="43" fill="url(#surface)"/>
+  <rect x="5.75" y="5.75" width="148.5" height="148.5" rx="42.25" stroke="#FFFFFF" stroke-opacity=".18" stroke-width="1.5"/>
+  <path d="M45 48V108H77" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M76 51L97 106L120 51" stroke="url(#connection)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M45 78V108H62" stroke="#FFFFFF" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

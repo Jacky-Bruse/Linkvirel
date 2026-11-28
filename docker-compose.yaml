@@ -1,0 +1,66 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+    networks: [backend]
+
+  app:
+    build: .
+    image: linkvirel:local
+    restart: unless-stopped
+    env_file:
+      - path: ./.env
+        required: true
+        format: raw
+    volumes:
+      - type: bind
+        source: ./.env
+        target: /app/.env
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      redis:
+        condition: service_healthy
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [backend]
+
+  nginx:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    env_file:
+      - path: ./.env
+        required: true
+        format: raw
+    environment:
+      NGINX_ENVSUBST_FILTER: ^LINKVIREL_PORT$
+    ports:
+      - "${HTTP_PORT:-28765}:28765"
+    volumes:
+      - ./scripts/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./scripts/19-linkvirel-port.envsh:/docker-entrypoint.d/19-linkvirel-port.envsh:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:28765/api/healthz || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    networks: [backend]
+
+volumes:
+  redis-data:
+
+networks:
+  backend:

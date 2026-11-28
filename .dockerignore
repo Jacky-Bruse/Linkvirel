@@ -1,0 +1,12 @@
+.git
+.github
+target
+build
+dist
+data
+logs
+.env
+__pycache__
+*.pyc
+.artifacts
+Linkvirel.json

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Sourced by the official Nginx entrypoint before its envsubst hook.
+# env_file format:raw retains quotes, so normalize the numeric port only.
+LINKVIREL_PORT=$(printf '%s' "${LINKVIREL_PORT:-}" | tr -d '\r' | sed 's/[[:space:]]#.*$//;s/^[[:space:]]*//;s/[[:space:]]*$//')
+case "$LINKVIREL_PORT" in
+  \"*\") LINKVIREL_PORT=${LINKVIREL_PORT#\"}; LINKVIREL_PORT=${LINKVIREL_PORT%\"} ;;
+  \'*\') LINKVIREL_PORT=${LINKVIREL_PORT#\'}; LINKVIREL_PORT=${LINKVIREL_PORT%\'} ;;
+esac
+LINKVIREL_PORT=$(printf '%s' "$LINKVIREL_PORT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+: "${LINKVIREL_PORT:=28765}"
+case "$LINKVIREL_PORT" in
+  *[!0-9]*|'') echo 'LINKVIREL_PORT must be an integer' >&2; exit 1 ;;
+esac
+if [ "$LINKVIREL_PORT" -lt 1 ] || [ "$LINKVIREL_PORT" -gt 65535 ]; then
+  echo 'LINKVIREL_PORT must be between 1 and 65535' >&2
+  exit 1
+fi
+export LINKVIREL_PORT
