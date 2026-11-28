@@ -66,13 +66,15 @@ Windows 可直接运行：
 
 ## 部署二：PM2 守护二进制
 
-将 `Linkvirel`、`Linkvirel.json`、[`ecosystem.config.cjs`](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/ecosystem.config.cjs) 放在同一个目录。先确认直接启动与配置校验成功，再运行：
+将对应平台的二进制、`Linkvirel.json`、[`ecosystem.config.cjs`](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/ecosystem.config.cjs) 放在同一个目录。二进制可以保留下载名称，例如 `Linkvirel-linux-arm64-musl` 或 `Linkvirel-linux-amd64-musl`，无需重命名。先确认文件有执行权限、直接启动与配置校验成功，再运行：
 
 ```bash
 pm2 start ecosystem.config.cjs
 pm2 logs Linkvirel
 pm2 save
 ```
+
+脚本按运行 PM2 的 Node.js 系统与架构选择对应的六平台产物名称，优先查找匹配的原始名称，再查找通用名 `Linkvirel`（Windows 为 `Linkvirel.exe`）。不会选取其他架构的文件；文件缺失或 Linux/macOS 未添加执行权限时，会给出明确错误。目录中同时存在原始名称和通用名称时，以当前平台的原始名称为准。
 
 示例设置 `interpreter: 'none'`、`exec_mode: 'fork'` 和单实例；PM2 工作目录是二进制目录，配置参数使用绝对 JSON 路径，进程重启仍读取同一文件。`kill_timeout` 为 35 秒，给程序 30 秒的退出排空留出余量。
 
