@@ -66,19 +66,86 @@ Windows 可直接运行：
 
 ## 部署二：PM2 守护二进制
 
-将对应平台的二进制、`Linkvirel.json`、[`ecosystem.config.cjs`](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/ecosystem.config.cjs) 放在同一个目录。二进制可以保留下载名称，例如 `Linkvirel-linux-arm64-musl` 或 `Linkvirel-linux-amd64-musl`，无需重命名。先确认文件有执行权限、直接启动与配置校验成功，再运行：
+将对应平台的二进制、`Linkvirel.json`、[`ecosystem.config.cjs`](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/ecosystem.config.cjs) 放在同一个目录。二进制可以保留下载名称，例如 `Linkvirel-linux-arm64-musl` 或 `Linkvirel-linux-amd64-musl`，无需重命名。先确认文件有执行权限、直接启动与配置校验成功。
+
+以下开机自启步骤适用于 Linux/macOS。先启动应用并生成系统启动配置：
 
 ```bash
 pm2 start ecosystem.config.cjs
-pm2 logs Linkvirel
-pm2 save
+pm2 startup
 ```
+
+如果 `pm2 startup` 输出了需要执行的 `sudo ...` 命令，按提示执行，完成开机启动服务注册。然后保存需要在开机时恢复的进程列表，再查看日志：
+
+```bash
+pm2 save
+pm2 logs Linkvirel
+```
+
+使用同一系统用户管理和保存 PM2 进程列表。`pm2 logs` 会持续输出，按 `Ctrl+C` 退出日志查看，应用仍由 PM2 守护；后续调整进程列表后重新执行 `pm2 save`。
 
 脚本按运行 PM2 的 Node.js 系统与架构选择对应的六平台产物名称，优先查找匹配的原始名称，再查找通用名 `Linkvirel`（Windows 为 `Linkvirel.exe`）。不会选取其他架构的文件；文件缺失或 Linux/macOS 未添加执行权限时，会给出明确错误。目录中同时存在原始名称和通用名称时，以当前平台的原始名称为准。
 
 示例设置 `interpreter: 'none'`、`exec_mode: 'fork'` 和单实例；PM2 工作目录是二进制目录，配置参数使用绝对 JSON 路径，进程重启仍读取同一文件。`kill_timeout` 为 35 秒，给程序 30 秒的退出排空留出余量。
 
 修改端口等业务配置应编辑 JSON 后 `pm2 restart Linkvirel`。不要给 Rust 程序使用 Node cluster 模式或 `-i max` 来共享监听端口。若需要多个 PM2 实例，为每个实例配置独立 JSON 与不同端口（如 28765、28766），共享同一 Redis DB 和 `public_base_urls` 域名列表，再通过 Nginx 统一入口。
+
+### Nginx / 宝塔面板反向代理
+
+直接运行二进制或使用 PM2 时，在宝塔站点配置的 `server { ... }` 内添加以下规则；已有 `location /` 时替换该段，避免重复定义。示例使用默认端口 `28765`，应与 `Linkvirel.json` 的 `port` 一致；修改应用端口后同步修改 `proxy_pass`。
+
+```nginx
+location ~* ^/(Linkvirel\.json|Linkvirel\.example\.json|ecosystem\.config\.cjs|LICENSE|README\.md)$ {
+    return 404;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:28765;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_connect_timeout 5s;
+    proxy_send_timeout 30s;
+    proxy_read_timeout 30s;
+
+    proxy_redirect off;
+    proxy_cache off;
+    proxy_intercept_errors off;
+}
+```
+
+**删除站点中以下两段默认静态资源规则（如果存在）**，并检查 `extension/<站点域名>/*.conf` 等被包含的配置中是否也有同类规则：
+
+```nginx
+location ~ .*\.(gif|jpg|jpeg|png|bmp|swf)$
+{
+    expires      30d;
+    error_log /dev/null;
+    access_log /dev/null;
+}
+
+location ~ .*\.(js|css)?$
+{
+    expires      12h;
+    error_log /dev/null;
+    access_log /dev/null;
+}
+```
+
+这些正则规则会优先于普通的 `location /` 匹配资源请求，转而读取网站目录；Linkvirel 的 JS、CSS 和图标由二进制内嵌提供，应交给后端返回，否则可能出现 `/app.js`、`/styles.css` 或图片 404。
+
+HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确保生成的短链使用正确协议。保存宝塔配置后检查并重载 Nginx：
+
+```bash
+/www/server/nginx/sbin/nginx -t &&
+/www/server/nginx/sbin/nginx -s reload
+```
 
 ## 部署三：Docker / Docker Compose
 
