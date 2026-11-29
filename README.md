@@ -149,38 +149,41 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 
 ## 部署三：Docker / Docker Compose
 
+首次发布成功后，可直接拉取 [Docker Hub 成品镜像](https://hub.docker.com/r/youshandefeiyang/linkvirel) `youshandefeiyang/linkvirel:latest`，无需在本机编译。镜像支持 `linux/amd64`、`linux/arm64`、`linux/arm/v7`，Docker 会自动选择匹配当前主机的版本。
+
 Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；程序仅解析 `--env-file` 指定的文件，不回退宿主或容器进程环境。仅传 Docker 的 `--env-file` 参数不能代替挂载文件。
 
 ### Compose：单实例或三个实例
 
-需要 Docker Compose **2.30+**，以支持必需的 raw env 文件配置。
+需要 Docker Compose **2.30+**，以支持必需的 raw env 文件配置。在项目目录运行以下命令，仓库只用于提供 Compose 文件、Nginx 配置和 `.env` 模板。
 
 ```bash
 cp .env.example .env
-# 编辑 .env；Compose 内 Redis HOST=redis、PORT=6379、PASSWORD留空
+# 编辑 .env；内置 Redis 使用 LINKVIREL_REDIS_HOST=redis、端口 6379，密码留空
+docker compose pull
 # 三个应用实例、Nginx 和持久化 Redis
-docker compose up -d --build --scale app=3
+docker compose up -d --scale app=3
 curl -f http://127.0.0.1:28765/api/healthz
 ```
 
-单实例使用 `docker compose up -d --build`。应用不发布宿主端口，没有固定 `container_name`，所以扩容不会端口冲突。Nginx 用模板读取 `LINKVIREL_PORT`，空值采用 28765；代理保留原始 `Host` 和外部端口。Nginx 自身监听 28765；宿主映射由 `.env` 中的 `HTTP_PORT` 控制，默认同为 28765，它不属于应用业务配置。
+单实例使用 `docker compose up -d`。更新应用镜像时，先执行 `docker compose pull app`，再用相同的启动命令（保留原副本数）。应用不发布宿主端口，没有固定 `container_name`，所以扩容不会端口冲突。Nginx 用模板读取 `LINKVIREL_PORT`，空值采用 28765；代理保留原始 `Host` 和外部端口。Nginx 自身监听 28765；宿主映射由 `.env` 中的 `HTTP_PORT` 控制，默认同为 28765，它不属于应用业务配置。
 
 Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_host_path: false` 防止缺失文件变成目录。应用以 UID/GID `10001` 运行；挂载文件需要对该容器用户可读，请按部署环境安排权限，并勿提交真实凭据。Redis 开启 AOF，数据在 `redis-data` 命名卷；`docker compose down` 保留数据，`down -v` 会删除该卷。
 
 ### 已有 Redis，直接 Docker 运行
 
 ```bash
-docker build -t linkvirel:local .
-cp .env.example .env
-# 把 LINKVIREL_REDIS_HOST/PORT/PASSWORD 改为实际 Redis 连接信息
+# 在尚无 .env 的部署目录下载模板；已有配置时跳过此行
+curl -fsSL https://raw.githubusercontent.com/youshandefeiyang/Linkvirel/main/.env.example -o .env
+# 编辑 .env：将 LINKVIREL_REDIS_HOST、LINKVIREL_REDIS_PORT、LINKVIREL_REDIS_PASSWORD 改成容器可访问的 Redis 连接信息
 # 下面假设 .env 的 LINKVIREL_PORT=28765
+docker pull youshandefeiyang/linkvirel:latest
 docker run -d --name linkvirel --restart unless-stopped \
-  --env-file .env \
   --mount type=bind,src="$(pwd)/.env",dst=/app/.env,readonly \
-  -p 28765:28765 linkvirel:local
+  -p 28765:28765 youshandefeiyang/linkvirel:latest
 ```
 
-镜像入口固定为 `Linkvirel --env-file /app/.env`；没有挂载文件或缺少核心配置时明确失败，不会默默生成 JSON。镜像健康检查同样读取该文件，通过程序自身的 `--healthcheck` 检查本地 `/api/healthz`，兼容自定义监听端口；Redis 就绪状态另见 `/api/readyz`。
+挂载文件需能被容器的 UID/GID `10001` 读取。镜像入口固定为 `Linkvirel --env-file /app/.env`；没有挂载文件或缺少核心配置时明确失败，不会生成 JSON。镜像健康检查同样读取该文件，通过程序自身的 `--healthcheck` 检查本地 `/api/healthz`，兼容自定义监听端口；Redis 就绪状态另见 `/api/readyz`。
 
 <a id="configuration"></a>
 
@@ -303,25 +306,74 @@ LINKVIREL_PUBLIC_BASE_URLS='["https://v1.mk","https://d1.mk"]'
 | 路径 | 方法 | 行为 |
 | --- | --- | --- |
 | `/` | GET/HEAD | 内置 Web 页面 |
-| `/short` | POST | 保留旧成功格式，常见校验/冲突保持 HTTP 200 |
-| `/api/short` | POST | 创建接口，使用语义 HTTP 状态码 |
-| `/{shortKey}` | GET/HEAD | 相同重定向状态与 Location；HEAD 无响应体 |
-| `/api/healthz` | GET/HEAD | 进程存活 |
-| `/api/readyz` | GET/HEAD | Redis 就绪 |
+| `/api/short` | POST | 创建短链，推荐新客户端使用 |
+| `/short` | POST | 旧版创建接口，保留 HTTP 200 兼容行为 |
+| `/{shortKey}` | GET/HEAD | 解析短链并重定向 |
+| `/api/healthz` | GET/HEAD | 进程存活；GET 成功返回 HTTP 200 和纯文本 `ok` |
+| `/api/readyz` | GET/HEAD | 检查 Redis；GET 就绪时返回 HTTP 200 和纯文本 `ready`，不可用时返回 HTTP 503、`Code: 1002` |
+
+### 创建短链：配置和使用 `api_token`
+
+- **二进制 / PM2**：在现有 `Linkvirel.json` 中设置 `"api_token": "your-token"`。
+- **Docker**：在挂载到 `/app/.env` 的文件中设置 `LINKVIREL_API_TOKEN=your-token`；即使不启用也要保留该键，此时值留空。
+
+可用 `openssl rand -hex 32` 生成令牌。修改配置后重启进程或重新创建容器。留空时不校验令牌；启用后，仅 `POST /api/short` 和 `POST /short` 需要令牌，短链访问、存活与就绪检查均不需要。该令牌不是 Docker Hub 或 GitHub 的凭据。
+
+推荐发送 `Authorization: Bearer <令牌>`，也支持 `X-API-Key: <令牌>`。两种头选其一；同时发送时，带 `Bearer ` 前缀的 `Authorization` 优先。不要把令牌放进 URL、查询参数或请求体。内置网页可在「访问凭证」中填入令牌。
 
 ```bash
-curl -sS http://127.0.0.1:28765/short \
+API_TOKEN='your-token'  # 替换为服务端设置的同一个值
+curl -i http://127.0.0.1:28765/api/short \
+  -H "Authorization: Bearer ${API_TOKEN}" \
   -H 'Content-Type: application/json' \
   -d '{"longUrl":"https://example.com/subscription","shortKey":"demo"}'
-# {"Code":1,"ShortUrl":"http://127.0.0.1:28765/demo"}
-curl -I -A 'Stash/5.0.0' http://127.0.0.1:28765/demo
 ```
 
-`longUrl` 必填，支持明文 HTTP(S) 和标准 Base64；解码后最长 8192 字符。`shortKey` 可选，仅字母、数字、`-`、`_`，最长 20 字符；不能占用保留路由。错误 JSON 使用 `Code`、`Message`、`Data`。认证、请求过大、服务不可用、超时等仍可能返回 401/413/503/504，不能假定所有错误都兼容旧 HTTP 200。开启令牌时，两个创建接口使用 `Authorization: Bearer TOKEN`，解析和健康检查公开。
+未启用令牌时省略认证头。若改用 `X-API-Key`，将上例认证头替换为 `-H "X-API-Key: ${API_TOKEN}"`。
+
+### 创建请求与响应
+
+请求体支持 `application/json`、`application/x-www-form-urlencoded` 和 `multipart/form-data`，最大 256 KiB。表单字段与 JSON 字段同名；字段名区分大小写。
+
+| 字段 | 说明 |
+| --- | --- |
+| `longUrl` | 必填字符串。可传原始 HTTP(S) URL，或该 URL 的 UTF-8 标准 Base64 编码（不是 URL-safe Base64）。解码后最多 8192 字符，不可指向短链服务自身。 |
+| `shortKey` | 可选字符串。省略或传 `""` 时自动生成 7 位字母数字短码。自定义短码区分大小写，允许 `A–Z`、`a–z`、`0–9`、`-`、`_`，长度 1–20；不能使用 `short`、`api`、`admin`，也不能覆盖现有短码。 |
+
+创建成功示例（`/api/short` 为 HTTP 201，`/short` 为 HTTP 200）：
+
+```json
+{"Code":1,"ShortUrl":"http://127.0.0.1:28765/demo"}
+```
+
+错误响应包含 `Code`、`Message` 和固定为 `null` 的 `Data`。例如启用令牌后未发送令牌或令牌错误，两个接口都会返回 HTTP 401：
+
+```json
+{"Code":1002,"Message":"API token required","Data":null}
+```
+
+| 结果 | `/api/short` HTTP 状态 | `/short` HTTP 状态 | JSON `Code` |
+| --- | --- | --- | --- |
+| 创建成功 | 201 | 200 | `1` |
+| 参数校验失败、必要的 Host 缺失或无效、请求体语法错误 | 400 | 200 | `1001` |
+| 缺少 `Content-Type` 或媒体类型不受支持 | 415 | 200 | `1001` |
+| 请求体可解析，但字段无法转换为所需类型（如 JSON 中 `longUrl` 为数字） | 422 | 200 | `1001` |
+| 自定义短码已存在 | 409 | 200 | `1001` |
+| 请求体超过 256 KiB | 413 | 413 | `1001` |
+| 令牌缺失或无效 | 401 | 401 | `1002` |
+| Redis 不可用、无法分配短码或服务并发已满 | 503 | 503 | `1002` |
+| 请求超时 | 504 | 504 | `1002` |
+
+**HTTP 状态与 JSON `Code` 是两个不同的值**。旧版 `/short` 返回 HTTP 200 不代表创建成功，客户端仍需确认 `Code == 1`，然后读取 `ShortUrl`。服务并发已满时的 503 带 `Retry-After: 1`；其他 503 不一定有该头。
+
+### 解析短链与订阅客户端
+
+`GET` 和 `HEAD` 成功时返回相同的重定向状态（默认 HTTP 302，可配置为 301、307 或 308）和 `Location`，不返回创建接口的 JSON。短码不存在或已过期时返回 HTTP 404；Redis 不可用时返回 503；已存 URL 无法作为 `Location` 时返回 502。这些应用错误在 GET 中返回 `Code: 1002`；HEAD 始终没有响应体。
 
 CORS 开启后支持 OPTIONS 预检和应用错误响应。Stash UA 不改变跳转语义。第一跳不会携带来自远端的 `Subscription-Userinfo`；最终服务需支持 HEAD，客户端跟随到最终服务后读取 `upload/download/total/expire` 四字段。
 
 ```bash
+curl -I http://127.0.0.1:28765/demo
 curl -I -L --max-redirs 5 -A 'Stash/5.0.0' http://127.0.0.1:28765/demo
 ```
 
@@ -382,7 +434,7 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 
 每个二进制都有独立 `.sha256` 文件。`musl` 仅适用于三个 Linux ABI；Windows/macOS 的文件名按约定保留该后缀，并不使用 musl。六平台 workflow 的配置不等于所有平台已经在本地构建或运行验证，实际结果以对应 GitHub runner 为准。
 
-GHCR workflow 构建 `linux/amd64,linux/arm64`：PR 只构建不发布；默认分支和 `v*` tag 推送可发布，手动执行仅在显式勾选 `publish` 时发布。镜像名从当前仓库自动转成小写 `ghcr.io/<owner>/<repository>`，不硬编码第三方镜像命名空间。
+`Docker Hub multi-architecture image` 构建 `linux/amd64`、`linux/arm64`、`linux/arm/v7` 并发布到 [Docker Hub](https://hub.docker.com/r/youshandefeiyang/linkvirel)。PR 只构建，不登录或发布；默认分支推送更新 `latest`，`v*` 标签推送发布同名镜像标签（例如 `:v1.0.0`），手动运行仅在勾选 `publish` 时发布所选分支或标签，不更新 `latest`。发布使用 Actions Secrets `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`，其账号须对 `youshandefeiyang/linkvirel` 有写权限。首次发布后，可用 `docker buildx imagetools inspect youshandefeiyang/linkvirel:latest` 查看实际支持的平台。
 
 ## 许可证
 

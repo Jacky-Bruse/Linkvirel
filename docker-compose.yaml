@@ -13,8 +13,7 @@ services:
     networks: [backend]
 
   app:
-    build: .
-    image: linkvirel:local
+    image: youshandefeiyang/linkvirel:latest
     restart: unless-stopped
     env_file:
       - path: ./.env
