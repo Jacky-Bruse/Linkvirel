@@ -30,7 +30,7 @@
 
     <main id="workspace">
       <h1>创建短链接</h1>
-      <form id="shorten-form" novalidate>
+      <form id="shorten-form" data-default-ttl="0" novalidate>
         <div class="field">
           <label for="long-url">原始链接</label>
           <textarea id="long-url" name="longUrl" rows="4" maxlength="8192" placeholder="https://example.com/…" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="long-url-hint"></textarea>
@@ -40,6 +40,27 @@
           <label for="short-key">自定义短码 <span class="optional">可选</span></label>
           <div class="short-input-wrap"><span id="domain-prefix" class="domain-prefix" aria-hidden="true">/</span><input id="short-key" name="shortKey" maxlength="20" placeholder="留空自动生成" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="short-key-hint"></div>
           <p class="field-hint" id="short-key-hint">最多 20 位，可使用字母、数字、- 和 _。</p>
+        </div>
+        <div class="field">
+          <label for="ttl-preset">有效期</label>
+          <div class="ttl-row">
+            <select id="ttl-preset" aria-describedby="ttl-hint">
+              <option value="" id="ttl-default-option">永久有效</option>
+              <option value="3600">1 小时</option>
+              <option value="86400">1 天</option>
+              <option value="604800">7 天</option>
+              <option value="2592000">30 天</option>
+              <option value="31536000">1 年</option>
+              <option value="custom">自定义</option>
+            </select>
+            <div id="ttl-custom" class="ttl-custom" hidden>
+              <label class="sr-only" for="ttl-amount">自定义时长</label>
+              <input id="ttl-amount" type="number" min="1" step="1" inputmode="numeric" placeholder="时长" autocomplete="off">
+              <label class="sr-only" for="ttl-unit">时长单位</label>
+              <select id="ttl-unit"><option value="60">分钟</option><option value="3600">小时</option><option value="86400" selected>天</option></select>
+            </div>
+          </div>
+          <p class="field-hint" id="ttl-hint">不选择则永久有效。</p>
         </div>
         <details class="access-options">
           <summary>访问凭证 <span class="optional">按需填写</span><svg class="details-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4.5 6 3.5 3.5L11.5 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
@@ -52,6 +73,7 @@
       <section id="result-section" class="result-section" aria-labelledby="result-heading" hidden>
         <h2 id="result-heading">已生成</h2>
         <div class="result-main"><a id="result-link" href="#" target="_blank" rel="noopener noreferrer"></a><button id="copy-result" class="copy-button" type="button" aria-label="复制生成的短链接"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.8" stroke="currentColor" stroke-width="1.5"/><path d="M12.5 4H5a1 1 0 0 0-1 1v7.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>复制</span></button></div>
+        <p id="result-expiry" class="result-expiry"></p>
       </section>
       <p id="result-announcement" class="sr-only" role="status" aria-live="polite"></p>
 

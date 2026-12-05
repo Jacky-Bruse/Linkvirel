@@ -182,12 +182,21 @@ impl RedisStore {
         }
     }
 
-    /// SET NX PX is atomic across every application replica. An uncertain write is never replayed.
-    pub async fn claim(&self, key: &str, url: &str, ttl: Duration) -> Result<bool, StoreError> {
-        if ttl.is_zero() || !valid_target(url) {
+    /// SET NX [PX] is atomic across every application replica. An uncertain write is never
+    /// replayed. `ttl: None` stores a permanent mapping.
+    pub async fn claim(
+        &self,
+        key: &str,
+        url: &str,
+        ttl: Option<Duration>,
+    ) -> Result<bool, StoreError> {
+        if ttl.is_some_and(|ttl| ttl.is_zero()) || !valid_target(url) {
             return Err(StoreError::InvalidValue);
         }
-        let ttl_ms = u64::try_from(ttl.as_millis()).map_err(|_| StoreError::InvalidValue)?;
+        let ttl_ms = ttl
+            .map(|ttl| u64::try_from(ttl.as_millis()))
+            .transpose()
+            .map_err(|_| StoreError::InvalidValue)?;
         // Keep an older in-flight miss (including a negative result) from overwriting the
         // positive cache entry after this creation has returned successfully.
         let _cache_order = if self.cache.is_some() {
@@ -197,18 +206,12 @@ impl RedisStore {
         };
         let mut connection = self.connection();
         let started = Instant::now();
-        let result: Option<String> = self
-            .execute(async {
-                redis::cmd("SET")
-                    .arg(key)
-                    .arg(url)
-                    .arg("NX")
-                    .arg("PX")
-                    .arg(ttl_ms.max(1))
-                    .query_async(&mut connection)
-                    .await
-            })
-            .await?;
+        let mut command = redis::cmd("SET");
+        command.arg(key).arg(url).arg("NX");
+        if let Some(ttl_ms) = ttl_ms {
+            command.arg("PX").arg(ttl_ms.max(1));
+        }
+        let result: Option<String> = self.execute(command.query_async(&mut connection)).await?;
         if result.is_some() {
             if let Some(cache) = &self.cache {
                 cache
@@ -216,7 +219,8 @@ impl RedisStore {
                         Arc::from(key),
                         CachedMapping {
                             url: Some(Arc::from(url)),
-                            expires_at: started + ttl.min(self.cache_ttl),
+                            expires_at: started
+                                + ttl.map_or(self.cache_ttl, |ttl| ttl.min(self.cache_ttl)),
                         },
                     )
                     .await;
@@ -303,6 +307,27 @@ impl RedisStore {
         Ok(())
     }
 
+    /// Best effort: `None` when CONFIG is unavailable (common on managed Redis).
+    /// Bypasses `execute` so a refused CONFIG is not counted as a Redis error.
+    pub async fn persistence_enabled(&self) -> Option<bool> {
+        let mut values = Vec::with_capacity(2);
+        for name in ["appendonly", "save"] {
+            let mut connection = self.connection();
+            let reply: Vec<String> = tokio::time::timeout(
+                self.timeout,
+                redis::cmd("CONFIG")
+                    .arg("GET")
+                    .arg(name)
+                    .query_async(&mut connection),
+            )
+            .await
+            .ok()?
+            .ok()?;
+            values.push(reply.into_iter().nth(1)?);
+        }
+        Some(persistence_on(&values[0], &values[1]))
+    }
+
     pub fn stats(&self) -> StoreStats {
         StoreStats {
             cache_hits: self.cache_hits.load(Ordering::Relaxed),
@@ -319,6 +344,11 @@ fn cache_lifetime(pttl: i64, max: Duration) -> Option<Duration> {
         1.. => Some(Duration::from_millis(pttl as u64).min(max)),
         _ => None,
     }
+}
+
+/// AOF on, or any RDB `save` rule configured.
+fn persistence_on(appendonly: &str, save: &str) -> bool {
+    appendonly.eq_ignore_ascii_case("yes") || !save.trim().is_empty()
 }
 
 fn valid_target(value: &str) -> bool {
@@ -380,6 +410,14 @@ mod tests {
             .await;
         tokio::time::sleep(Duration::from_millis(35)).await;
         assert!(cache.get(&key).await.is_none());
+    }
+
+    #[test]
+    fn persistence_requires_aof_or_an_rdb_save_rule() {
+        assert!(persistence_on("yes", ""));
+        assert!(persistence_on("no", "3600 1 300 100 60 10000"));
+        assert!(!persistence_on("no", ""));
+        assert!(!persistence_on("no", "  "));
     }
 
     #[test]

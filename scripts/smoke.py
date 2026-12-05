@@ -87,8 +87,10 @@ def request(base, path, method="GET", body=None, headers=None):
         conn.close()
 
 
-def create(base, key, target, encoding="json", path="/short", headers=None):
+def create(base, key, target, encoding="json", path="/short", headers=None, ttl=None):
     values = {"longUrl": target, "shortKey": key}
+    if ttl is not None:
+        values["ttlSecs"] = ttl
     actual_headers = dict(headers or {})
     if encoding == "json":
         body = json.dumps(values).encode()
@@ -179,7 +181,7 @@ def run(args):
             wait_until(lambda: redis_command(redis_port, 0, "PING") == "PONG", "temporary Redis")
 
             def start_app(name, db=7, status=None, cache=256, token=None, cors="*",
-                          cors_enabled=True, dynamic=False):
+                          cors_enabled=True, dynamic=False, ttl=2):
                 port = free_port()
                 base = f"http://127.0.0.1:{port}"
                 # Poisoned host variables must not override JSON configuration.
@@ -197,7 +199,7 @@ def run(args):
                     "redis_db": db, "redis_connections": 4,
                     "redis_timeout_ms": 1000, "redis_max_inflight": 256,
                     "cache_capacity": cache, "cache_ttl_secs": 60,
-                    "negative_cache_ttl_ms": 100, "short_ttl_secs": 2,
+                    "negative_cache_ttl_ms": 100, "short_ttl_secs": ttl,
                     "max_concurrent_requests": 1024, "request_timeout_secs": 5,
                     "cors_enabled": cors_enabled, "cors_origins": cors,
                     "api_token": token or "", "log_filter": "warn",
@@ -338,6 +340,30 @@ def run(args):
                     require(redis_command(redis_port, 7, "GET", key) == target, "new mapping uses prefix/encoding")
                     require(0 < redis_command(redis_port, 7, "PTTL", key) <= 2000, "new mapping TTL")
             print("PASS JSON, URL-encoded, multipart, Base64 and cross-instance reads", flush=True)
+
+            # Per-request ttlSecs: a finite default (2s here) is also the ceiling.
+            require(b'data-default-ttl="2"' in request(app, "/")[2], "homepage lacks injected default TTL")
+            for encoding in ["json", "form", "multipart"]:
+                key = "ttl-" + encoding
+                status, _, result = create(app, key, target, encoding, ttl=1)
+                require(status == 200 and success(result), f"ttlSecs via {encoding}: {status} {result}")
+                require(0 < redis_command(redis_port, 7, "PTTL", key) <= 1000, "ttlSecs not applied: " + encoding)
+            over = create(app, "ttl-over", target, ttl=3)
+            require(over[0] == 200 and over[2].get("Code") == 1001, "legacy ttlSecs above default accepted")
+            over = create(app, "ttl-over", target, path="/api/short", ttl=3)
+            require(over[0] == 400 and over[2].get("Code") == 1001, "modern ttlSecs above default accepted")
+            require(create(app, "ttl-zero", target, path="/api/short", ttl=0)[0] == 400, "ttlSecs=0 accepted")
+            require(redis_command(redis_port, 7, "EXISTS", "ttl-over") == 0, "rejected ttlSecs still wrote a key")
+            forever = start_app("app-permanent-default", ttl=0)
+            require(b'data-default-ttl="0"' in request(forever, "/")[2], "homepage lacks permanent default")
+            require(success(create(forever, "forever", target)[2]), "permanent default create")
+            require(redis_command(redis_port, 7, "PTTL", "forever") == -1, "omitted ttlSecs is not permanent")
+            require(request(forever, "/forever")[0] == 302, "permanent mapping does not resolve")
+            require(success(create(forever, "century", target, ttl=3153600000)[2]), "100-year ttlSecs rejected")
+            require(redis_command(redis_port, 7, "PTTL", "century") > 3153600000 * 1000 - 60000, "100-year TTL")
+            require(create(forever, "too-long", target, path="/api/short", ttl=3153600001)[0] == 400,
+                    "ttlSecs above 100 years accepted")
+            print("PASS ttlSecs per request, finite default ceiling and permanent default", flush=True)
 
             origin = {"Origin": "https://frontend.example"}
             preflight = request(app, "/short", "OPTIONS", headers={

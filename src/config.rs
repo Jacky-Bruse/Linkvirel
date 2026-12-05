@@ -15,6 +15,8 @@ const DEFAULT_PORT: u16 = 28765;
 const DEFAULT_REDIS_HOST: &str = "127.0.0.1";
 const DEFAULT_REDIS_PORT: u16 = 6379;
 const DEFAULT_LOG_FILTER: &str = "warn,linkvirel=info";
+/// Upper bound for any finite short-link lifetime: 100 years.
+pub const MAX_SHORT_TTL_SECS: u64 = 3_153_600_000;
 
 /// Validated runtime settings. Only the selected configuration file is authoritative.
 #[derive(Clone)]
@@ -29,6 +31,8 @@ pub struct Config {
     pub cache_capacity: u64,
     pub cache_ttl_secs: u64,
     pub negative_cache_ttl_ms: u64,
+    /// Default lifetime of new links; 0 means permanent. When non-zero it also caps
+    /// the per-request ttlSecs, so clients can only shorten the server default.
     pub short_ttl_secs: u64,
     pub redirect_status: u16,
     pub cors_enabled: bool,
@@ -385,7 +389,7 @@ impl Config {
         let cache_capacity = file.cache_capacity.unwrap_or(100_000);
         let cache_ttl_secs = file.cache_ttl_secs.unwrap_or(30);
         let negative_cache_ttl_ms = file.negative_cache_ttl_ms.unwrap_or(0);
-        let short_ttl_secs = file.short_ttl_secs.unwrap_or(31_536_000);
+        let short_ttl_secs = file.short_ttl_secs.unwrap_or(0);
         let redirect_status = file.redirect_status.unwrap_or(302);
         let max_concurrent_requests = file.max_concurrent_requests.unwrap_or(16384);
         let request_timeout_secs = file.request_timeout_secs.unwrap_or(10);
@@ -411,8 +415,8 @@ impl Config {
         if cache_ttl_secs > 86_400 || negative_cache_ttl_ms > 60_000 {
             return Err("cache TTLs exceed their allowed maximums".into());
         }
-        if !(1..=3_153_600_000).contains(&short_ttl_secs) {
-            return Err("short_ttl_secs must be positive and at most 100 years".into());
+        if short_ttl_secs > MAX_SHORT_TTL_SECS {
+            return Err("short_ttl_secs must be 0 (permanent) or at most 100 years".into());
         }
         if !matches!(redirect_status, 301 | 302 | 307 | 308) {
             return Err("redirect_status must be 301, 302, 307, or 308".into());
@@ -726,6 +730,15 @@ mod tests {
         assert!(Config::from_json_str(r#"{"port":0}"#).is_err());
         assert!(Config::from_json_str(r#"{"cors_enabled":0}"#).is_err());
         assert!(Config::from_json_str(r#"{"cache_capacity":0,"cache_ttl_secs":0}"#).is_ok());
+    }
+
+    #[test]
+    fn short_links_default_to_permanent_and_finite_lifetimes_are_bounded() {
+        let ttl = |source: &str| Config::from_json_str(source).map(|config| config.short_ttl_secs);
+        assert_eq!(ttl("{}"), Ok(0));
+        assert_eq!(ttl(r#"{"short_ttl_secs":""}"#), Ok(0));
+        assert_eq!(ttl(r#"{"short_ttl_secs":3153600000}"#), Ok(MAX_SHORT_TTL_SECS));
+        assert!(ttl(r#"{"short_ttl_secs":3153600001}"#).is_err());
     }
 
     #[test]

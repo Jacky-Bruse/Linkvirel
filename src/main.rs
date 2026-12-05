@@ -64,6 +64,11 @@ async fn run(config: Config) -> Result<(), String> {
             "Redis startup check failed: {error}; check redis_host, redis_port, redis_password and redis_db in the configuration"
         )
     })?;
+    if store.persistence_enabled().await == Some(false) {
+        tracing::warn!(
+            "Redis persistence is disabled (appendonly=no and no save rules); every short link will be lost when Redis restarts"
+        );
+    }
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .map_err(|error| format!("cannot bind HTTP listener: {error}"))?;

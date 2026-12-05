@@ -1,4 +1,7 @@
-use crate::{AppState, config::Config};
+use crate::{
+    AppState,
+    config::{Config, MAX_SHORT_TTL_SECS},
+};
 use axum::{
     Form, Json, Router,
     body::Body,
@@ -116,13 +119,19 @@ async fn strip_head_body(request: Request, next: Next) -> Response {
     response
 }
 
-async fn index() -> impl IntoResponse {
+async fn index(State(state): State<AppState>) -> impl IntoResponse {
+    // ponytail: per-request replace of a ~6 KiB page; precompute if it ever shows in profiles.
+    let html = include_str!("../public/index.html").replacen(
+        r#"data-default-ttl="0""#,
+        &format!(r#"data-default-ttl="{}""#, state.config.short_ttl_secs),
+        1,
+    );
     (
         [
             (header::CACHE_CONTROL, "no-cache"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
-        Html(include_str!("../public/index.html")),
+        Html(html),
     )
 }
 
@@ -225,6 +234,8 @@ struct CreateInput {
     long_url: String,
     #[serde(rename = "shortKey", default)]
     short_key: String,
+    #[serde(rename = "ttlSecs", default)]
+    ttl_secs: Option<u64>,
 }
 
 async fn parse_input(request: Request, state: &AppState) -> Result<CreateInput, StatusCode> {
@@ -257,6 +268,10 @@ async fn parse_input(request: Request, state: &AppState) -> Result<CreateInput, 
                 match name.as_str() {
                     "longUrl" => input.long_url = text,
                     "shortKey" => input.short_key = text,
+                    "ttlSecs" if !text.trim().is_empty() => {
+                        let secs: u64 = text.trim().parse().map_err(|_| StatusCode::BAD_REQUEST)?;
+                        input.ttl_secs = Some(secs);
+                    }
                     _ => {}
                 }
             }
@@ -313,6 +328,10 @@ async fn create(State(state): State<AppState>, request: Request) -> Response {
     {
         return input_error(legacy, StatusCode::BAD_REQUEST, message);
     }
+    let ttl = match link_ttl(input.ttl_secs, state.config.short_ttl_secs) {
+        Ok(ttl) => ttl,
+        Err(message) => return input_error(legacy, StatusCode::BAD_REQUEST, &message),
+    };
     let generated = input.short_key.is_empty();
     for _ in 0..4 {
         let key = if generated {
@@ -332,15 +351,7 @@ async fn create(State(state): State<AppState>, request: Request) -> Response {
         if generated && validate_short_key(&key).is_err() {
             continue;
         }
-        match state
-            .store
-            .claim(
-                &key,
-                &long_url,
-                Duration::from_secs(state.config.short_ttl_secs),
-            )
-            .await
-        {
+        match state.store.claim(&key, &long_url, ttl).await {
             Ok(true) => {
                 let status = if legacy {
                     StatusCode::OK
@@ -460,6 +471,21 @@ fn error(status: StatusCode, code: u16, message: &str) -> Response {
     response
 }
 
+/// `None` means permanent. Omitted ttlSecs uses the server default (0 = permanent);
+/// a finite default is also the ceiling, so clients can shorten but never extend it.
+fn link_ttl(requested: Option<u64>, default: u64) -> Result<Option<Duration>, String> {
+    let max = if default == 0 {
+        MAX_SHORT_TTL_SECS
+    } else {
+        default
+    };
+    match requested {
+        None => Ok((default > 0).then_some(Duration::from_secs(default))),
+        Some(secs) if (1..=max).contains(&secs) => Ok(Some(Duration::from_secs(secs))),
+        Some(_) => Err(format!("ttlSecs must be between 1 and {max} seconds")),
+    }
+}
+
 fn validate_short_key(key: &str) -> Result<(), &'static str> {
     if key.is_empty() || key.len() > 20 {
         return Err("short key must contain 1 to 20 characters");
@@ -566,6 +592,46 @@ mod tests {
                 "unexpected valid key: {key}"
             );
         }
+    }
+
+    #[test]
+    fn omitted_ttl_uses_default_and_requests_can_only_shorten_a_finite_default() {
+        // Permanent default: omitted stays permanent, any 1s..100y is allowed.
+        assert_eq!(link_ttl(None, 0), Ok(None));
+        assert_eq!(link_ttl(Some(1), 0), Ok(Some(Duration::from_secs(1))));
+        assert_eq!(
+            link_ttl(Some(MAX_SHORT_TTL_SECS), 0),
+            Ok(Some(Duration::from_secs(MAX_SHORT_TTL_SECS)))
+        );
+        assert!(link_ttl(Some(0), 0).is_err());
+        assert!(link_ttl(Some(MAX_SHORT_TTL_SECS + 1), 0).is_err());
+        // Finite default: omitted uses it, and it is the ceiling.
+        assert_eq!(link_ttl(None, 60), Ok(Some(Duration::from_secs(60))));
+        assert_eq!(link_ttl(Some(60), 60), Ok(Some(Duration::from_secs(60))));
+        assert!(link_ttl(Some(61), 60).is_err());
+    }
+
+    #[tokio::test]
+    async fn ttl_is_read_from_json_and_form_bodies() {
+        let json: CreateInput =
+            serde_json::from_str(r#"{"longUrl":"https://e.com","ttlSecs":3600}"#).unwrap();
+        assert_eq!(json.ttl_secs, Some(3600));
+        let json: CreateInput =
+            serde_json::from_str(r#"{"longUrl":"https://e.com","ttlSecs":null}"#).unwrap();
+        assert_eq!(json.ttl_secs, None);
+        assert!(serde_json::from_str::<CreateInput>(r#"{"ttlSecs":-1}"#).is_err());
+        let parse = |body: &'static str| {
+            let request = Request::builder()
+                .method(Method::POST)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap();
+            Form::<CreateInput>::from_request(request, &())
+        };
+        let Form(input) = parse("longUrl=x&ttlSecs=60").await.unwrap();
+        assert_eq!(input.ttl_secs, Some(60));
+        let Form(input) = parse("longUrl=x").await.unwrap();
+        assert_eq!(input.ttl_secs, None);
     }
 
     #[test]

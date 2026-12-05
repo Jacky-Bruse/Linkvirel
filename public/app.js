@@ -63,11 +63,52 @@
     const historyEmpty = document.querySelector('#history-empty');
     const clearHistory = document.querySelector('#clear-history');
     const toast = document.querySelector('#toast');
+    const ttlPreset = document.querySelector('#ttl-preset');
+    const ttlCustom = document.querySelector('#ttl-custom');
+    const ttlAmount = document.querySelector('#ttl-amount');
+    const ttlUnit = document.querySelector('#ttl-unit');
+    const resultExpiry = document.querySelector('#result-expiry');
+    // Injected by the server: 0 = permanent. A finite default is also the maximum.
+    const defaultTtl = Math.max(0, parseInt(form.dataset.defaultTtl, 10) || 0);
+    const maxTtl = defaultTtl || 3153600000;
     let pending = false;
     let toastTimer;
     let history = readHistory();
 
     document.querySelector('#domain-prefix').textContent = `${window.location.host}/`;
+
+    function formatDuration(secs) {
+      for (const [size, unit] of [[86400, '天'], [3600, '小时'], [60, '分钟']]) {
+        if (secs % size === 0) return `${secs / size} ${unit}`;
+      }
+      return `${secs} 秒`;
+    }
+
+    function formatTime(ms, withYear) {
+      const options = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false };
+      if (withYear) options.year = 'numeric';
+      return new Date(ms).toLocaleString('zh-CN', options);
+    }
+
+    function expiryText(expiresAt) {
+      if (expiresAt === null) return '永久有效';
+      return expiresAt <= Date.now() ? '已过期' : `有效期至 ${formatTime(expiresAt, true)}`;
+    }
+
+    if (defaultTtl) {
+      document.querySelector('#ttl-default-option').textContent = `默认（${formatDuration(defaultTtl)}）`;
+      document.querySelector('#ttl-hint').textContent = `不选择则 ${formatDuration(defaultTtl)} 后过期，可选择更短的时长。`;
+      for (const option of Array.from(ttlPreset.options)) {
+        if (/^\d+$/.test(option.value) && Number(option.value) > maxTtl) option.remove();
+      }
+    }
+
+    // Seconds, or null to use the server default.
+    function selectedTtl() {
+      if (ttlPreset.value === '') return null;
+      if (ttlPreset.value !== 'custom') return Number(ttlPreset.value);
+      return Number(ttlAmount.value) * Number(ttlUnit.value);
+    }
 
     function httpUrl(value) {
       try {
@@ -82,7 +123,7 @@
       try {
         const entries = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
         if (!Array.isArray(entries)) return [];
-        return entries.filter((entry) => entry && typeof entry.url === 'string' && httpUrl(entry.url) && typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt)).slice(0, MAX_HISTORY);
+        return entries.filter((entry) => entry && typeof entry.url === 'string' && httpUrl(entry.url) && typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) && (entry.expiresAt === null || Number.isFinite(entry.expiresAt))).slice(0, MAX_HISTORY);
       } catch (_) {
         return [];
       }
@@ -131,8 +172,11 @@
         const date = new Date(entry.createdAt);
         if (!Number.isNaN(date.getTime())) {
           time.dateTime = date.toISOString();
-          time.textContent = date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+          time.textContent = formatTime(entry.createdAt, false);
         }
+        const expiry = document.createElement('span');
+        expiry.className = 'history-expiry';
+        expiry.textContent = entry.expiresAt === null ? '永久' : entry.expiresAt <= Date.now() ? '已过期' : `至 ${formatTime(entry.expiresAt, false)}`;
         const copy = document.createElement('button');
         copy.type = 'button';
         copy.className = 'history-copy';
@@ -140,7 +184,7 @@
         copy.title = '复制链接';
         copy.append(svgIcon('copy'));
         copy.addEventListener('click', () => copyText(entry.url));
-        row.append(link, time, copy);
+        row.append(link, time, expiry, copy);
         historyList.append(row);
       }
     }
@@ -190,6 +234,7 @@
       errorBox.textContent = '';
       longInput.removeAttribute('aria-invalid');
       shortInput.removeAttribute('aria-invalid');
+      ttlAmount.removeAttribute('aria-invalid');
     }
 
     function busy(value) {
@@ -218,6 +263,11 @@
         showError('短码最多 20 位，仅支持字母、数字、短横线与下划线。', shortInput);
         return;
       }
+      const ttlSecs = selectedTtl();
+      if (ttlSecs !== null && !(Number.isSafeInteger(ttlSecs) && ttlSecs >= 1 && ttlSecs <= maxTtl)) {
+        showError(`请填写有效的时长，最长 ${formatDuration(maxTtl)}。`, ttlAmount);
+        return;
+      }
 
       busy(true);
       resultSection.hidden = true;
@@ -228,7 +278,7 @@
         const headers = { 'Content-Type': 'application/json', 'Accept': 'application/json' };
         const token = tokenInput.value.trim();
         if (token) headers.Authorization = `Bearer ${token}`;
-        const response = await fetch('/short', { method: 'POST', headers, body: JSON.stringify({ longUrl, shortKey }), signal: controller.signal, cache: 'no-store', credentials: 'omit' });
+        const response = await fetch('/short', { method: 'POST', headers, body: JSON.stringify({ longUrl, shortKey, ttlSecs }), signal: controller.signal, cache: 'no-store', credentials: 'omit' });
         let data;
         try { data = await response.json(); } catch (_) { throw new Error(response.status >= 500 ? '服务暂时不可用，请稍后重试。' : '服务返回了无法识别的响应。'); }
         if (!response.ok || data.Code !== 1) {
@@ -238,11 +288,15 @@
           throw new Error(typeof data.Message === 'string' && data.Message ? data.Message : '短链接生成失败，请稍后重试。');
         }
         if (typeof data.ShortUrl !== 'string' || !httpUrl(data.ShortUrl)) throw new Error('服务未返回有效的短链接，请联系管理员。');
+        // ponytail: expiry is computed from the client clock; add ExpiresAt to the response if exact times matter.
+        const lifetime = ttlSecs === null ? defaultTtl : ttlSecs;
+        const expiresAt = lifetime ? Date.now() + lifetime * 1000 : null;
         resultLink.href = data.ShortUrl;
         resultLink.textContent = data.ShortUrl;
+        resultExpiry.textContent = expiryText(expiresAt);
         resultSection.hidden = false;
-        announcement.textContent = `已生成：${data.ShortUrl}`;
-        history = [{ url: data.ShortUrl, createdAt: Date.now() }, ...history.filter((entry) => entry.url !== data.ShortUrl)].slice(0, MAX_HISTORY);
+        announcement.textContent = `已生成：${data.ShortUrl}，${expiryText(expiresAt)}`;
+        history = [{ url: data.ShortUrl, createdAt: Date.now(), expiresAt }, ...history.filter((entry) => entry.url !== data.ShortUrl)].slice(0, MAX_HISTORY);
         saveHistory();
         renderHistory();
         copyResult.focus({ preventScroll: true });
@@ -257,6 +311,12 @@
 
     longInput.addEventListener('input', clearError);
     shortInput.addEventListener('input', clearError);
+    ttlAmount.addEventListener('input', clearError);
+    ttlPreset.addEventListener('change', () => {
+      clearError();
+      ttlCustom.hidden = ttlPreset.value !== 'custom';
+      if (!ttlCustom.hidden) ttlAmount.focus();
+    });
     copyResult.addEventListener('click', () => { if (resultLink.href) copyText(resultLink.href); });
     clearHistory.addEventListener('click', () => {
       history = [];

@@ -10,7 +10,8 @@
 - JSON/env启动时读取，修改后需重启；Docker端口修改需force-recreate app/nginx，单纯restart不刷新Nginx环境。
 - 日志由log_filter字段控制，默认warn,linkvirel=info，不读取RUST_LOG。Docker高级字段统一LINKVIREL_前缀。
 - PM2 interpreter:none + fork单实例，35秒kill_timeout；多实例需要各自JSON和不同端口，经代理共享public地址与Redis DB。
-- Redis短码string key和URL值保持无前缀，存量TTL不续期。DB不是Cluster槽位。SET NX PX防覆盖，缓存实例间独立且可能短暂stale。
+- Redis短码string key和URL值保持无前缀，存量TTL不续期。DB不是Cluster槽位。SET NX（有TTL带PX）防覆盖，缓存实例间独立且可能短暂stale。
+- 短链默认永久(short_ttl_secs=0)；ttlSecs按请求指定，非0默认值即上限。启动时Redis未开持久化仅告警。
 - /short保留Code/ShortUrl，业务错误HTTP200；/api/short使用语义HTTP状态。
 - GET/HEAD状态和Location一致，HEAD空body，不抓取目标，不复制远端Subscription-Userinfo。默认302，可配置301/307/308。
 - 健康路径/api/healthz、/api/readyz，不遮蔽旧healthz/readyz短码。Docker使用同一env文件的--healthcheck。

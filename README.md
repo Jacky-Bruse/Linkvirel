@@ -22,6 +22,7 @@ Linkvirel 是基于 Rust、Axum 和 Redis 的短链接服务：创建短链、�
 ## 功能
 
 - 支持自动短码与自定义短码，原子创建防止并发覆盖。
+- 短链默认永久有效；网页可选择预设或自定义有效期，API 用 `ttlSecs` 指定。
 - JSON、URL 编码表单、multipart 和标准 Base64 输入。
 - GET/HEAD 返回相同跳转状态和 `Location`；默认 302，可选 301、307、308。
 - 多域名列表按当前 Host 选择 HTTPS 地址，同一短码可从多个配置域名访问。
@@ -149,7 +150,7 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 
 ## 部署三：Docker / Docker Compose
 
-首次发布成功后，可直接拉取 [Docker Hub 成品镜像](https://hub.docker.com/r/youshandefeiyang/linkvirel) `youshandefeiyang/linkvirel:latest`，无需在本机编译。镜像支持 `linux/amd64`、`linux/arm64`、`linux/arm/v7`，Docker 会自动选择匹配当前主机的版本。
+镜像由 GitHub Actions 发布到 Actions 变量 `DOCKERHUB_IMAGE` 指定的 Docker Hub 仓库（下文以 `yourname/linkvirel` 代指）。首次发布成功后可直接拉取 `yourname/linkvirel:latest`，无需在本机编译。镜像支持 `linux/amd64`、`linux/arm64`、`linux/arm/v7`，Docker 会自动选择匹配当前主机的版本。
 
 Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；程序仅解析 `--env-file` 指定的文件，不回退宿主或容器进程环境。仅传 Docker 的 `--env-file` 参数不能代替挂载文件。
 
@@ -160,6 +161,7 @@ Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；�
 ```bash
 cp .env.example .env
 # 编辑 .env；内置 Redis 使用 LINKVIREL_REDIS_HOST=redis、端口 6379，密码留空
+# DOCKERHUB_IMAGE 改成你发布的镜像，与 Actions 变量同值；未设置时 Compose 直接报错
 docker compose pull
 # 三个应用实例、Nginx 和持久化 Redis
 docker compose up -d --scale app=3
@@ -168,7 +170,7 @@ curl -f http://127.0.0.1:28765/api/healthz
 
 单实例使用 `docker compose up -d`。更新应用镜像时，先执行 `docker compose pull app`，再用相同的启动命令（保留原副本数）。应用不发布宿主端口，没有固定 `container_name`，所以扩容不会端口冲突。Nginx 用模板读取 `LINKVIREL_PORT`，空值采用 28765；代理保留原始 `Host` 和外部端口。Nginx 自身监听 28765；宿主映射由 `.env` 中的 `HTTP_PORT` 控制，默认同为 28765，它不属于应用业务配置。
 
-Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_host_path: false` 防止缺失文件变成目录。应用以 UID/GID `10001` 运行；挂载文件需要对该容器用户可读，请按部署环境安排权限，并勿提交真实凭据。Redis 开启 AOF，数据在 `redis-data` 命名卷；`docker compose down` 保留数据，`down -v` 会删除该卷。
+Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_host_path: false` 防止缺失文件变成目录。应用以 UID/GID `10001` 运行；挂载文件需要对该容器用户可读，请按部署环境安排权限，并勿提交真实凭据。Redis 开启 AOF，数据在 `redis-data` 命名卷；`docker compose down` 保留数据，`down -v` 会删除该卷。更新应用镜像不会触碰 Redis 数据。
 
 ### 已有 Redis，直接 Docker 运行
 
@@ -177,10 +179,11 @@ Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_ho
 curl -fsSL https://raw.githubusercontent.com/youshandefeiyang/Linkvirel/main/.env.example -o .env
 # 编辑 .env：将 LINKVIREL_REDIS_HOST、LINKVIREL_REDIS_PORT、LINKVIREL_REDIS_PASSWORD 改成容器可访问的 Redis 连接信息
 # 下面假设 .env 的 LINKVIREL_PORT=28765
-docker pull youshandefeiyang/linkvirel:latest
+# yourname/linkvirel 换成 DOCKERHUB_IMAGE 的值
+docker pull yourname/linkvirel:latest
 docker run -d --name linkvirel --restart unless-stopped \
   --mount type=bind,src="$(pwd)/.env",dst=/app/.env,readonly \
-  -p 28765:28765 youshandefeiyang/linkvirel:latest
+  -p 28765:28765 yourname/linkvirel:latest
 ```
 
 挂载文件需能被容器的 UID/GID `10001` 读取。镜像入口固定为 `Linkvirel --env-file /app/.env`；没有挂载文件或缺少核心配置时明确失败，不会生成 JSON。镜像健康检查同样读取该文件，通过程序自身的 `--healthcheck` 检查本地 `/api/healthz`，兼容自定义监听端口；Redis 就绪状态另见 `/api/readyz`。
@@ -224,7 +227,7 @@ docker run -d --name linkvirel --restart unless-stopped \
 | `cache_capacity` | `100000` | 每实例缓存容量，`0` 关闭 |
 | `cache_ttl_secs` | `30` | 正向缓存最长寿命，秒 |
 | `negative_cache_ttl_ms` | `0` | 不存在短码的缓存时长，毫秒；默认关闭 |
-| `short_ttl_secs` | `31536000` | 新短链 TTL，默认 365 天 |
+| `short_ttl_secs` | `0` | 新短链默认有效期，秒；`0` 为永久。非 `0` 时也是网页和 `ttlSecs` 可选的上限，最大 100 年 |
 | `redirect_status` | `302` | 301、302、307、308 之一 |
 | `cors_origins` | `*` | 允许的 Origin，多个以逗号分隔，仅在 CORS 开启时生效 |
 | `max_concurrent_requests` | `16384` | 每实例 HTTP 并发上限 |
@@ -293,7 +296,9 @@ LINKVIREL_PUBLIC_BASE_URLS='["https://v1.mk","https://d1.mk"]'
 
 旧 JSON 的 `redis_url` 仅为兼容保留，不写入新模板；不能与新的 Redis 主机/端口/密码等连接字段混用，否则拒绝启动。
 
-短码直接作为 Redis string key，value 为 URL，**不加前缀**。支持带 TTL 和永久映射，解析不会续期或重置 TTL。创建使用原子 `SET NX PX`，已有有效 key 不覆盖。
+短码直接作为 Redis string key，value 为 URL，**不加前缀**。支持带 TTL 和永久映射，解析不会续期或重置 TTL。创建使用原子 `SET NX`（有有效期时带 `PX`），已有有效 key 不覆盖。
+
+Redis 是唯一的短链存储，Redis 未开启持久化时重启会丢失全部短链。启动时程序会读取 Redis 的 `appendonly` 和 `save` 配置，二者都关闭时输出警告日志；托管 Redis 禁用 `CONFIG` 命令时跳过检查。连接已有 Redis（如宝塔）时建议开启 `appendonly yes`。
 
 多个实例共享 Redis 与 DB；本版本面向单 Redis 端点，不实现 Cluster 分片路由。DB 编号不等于 Cluster 槽位；Redis Cluster 只支持 DB 0。
 
@@ -339,6 +344,7 @@ curl -i http://127.0.0.1:28765/api/short \
 | --- | --- |
 | `longUrl` | 必填字符串。可传原始 HTTP(S) URL，或该 URL 的 UTF-8 标准 Base64 编码（不是 URL-safe Base64）。解码后最多 8192 字符，不可指向短链服务自身。 |
 | `shortKey` | 可选字符串。省略或传 `""` 时自动生成 7 位字母数字短码。自定义短码区分大小写，允许 `A–Z`、`a–z`、`0–9`、`-`、`_`，长度 1–20；不能使用 `short`、`api`、`admin`，也不能覆盖现有短码。 |
+| `ttlSecs` | 可选整数，有效期秒数。省略或传 `null` 时使用 `short_ttl_secs`（默认永久）。取值 1 到上限：`short_ttl_secs` 为 `0` 时上限 100 年（`3153600000`），否则上限就是 `short_ttl_secs`，即只能比默认更短。超出范围按参数校验失败处理。 |
 
 创建成功示例（`/api/short` 为 HTTP 201，`/short` 为 HTTP 200）：
 
@@ -434,7 +440,7 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 
 每个二进制都有独立 `.sha256` 文件。`musl` 仅适用于三个 Linux ABI；Windows/macOS 的文件名按约定保留该后缀，并不使用 musl。六平台 workflow 的配置不等于所有平台已经在本地构建或运行验证，实际结果以对应 GitHub runner 为准。
 
-`Docker Hub multi-architecture image` 构建 `linux/amd64`、`linux/arm64`、`linux/arm/v7` 并发布到 [Docker Hub](https://hub.docker.com/r/youshandefeiyang/linkvirel)。PR 只构建，不登录或发布；默认分支推送更新 `latest`，`v*` 标签推送发布同名镜像标签（例如 `:v1.0.0`），手动运行仅在勾选 `publish` 时发布所选分支或标签，不更新 `latest`。发布使用 Actions Secrets `DOCKERHUB_USERNAME` 和 `DOCKERHUB_TOKEN`，其账号须对 `youshandefeiyang/linkvirel` 有写权限。首次发布后，可用 `docker buildx imagetools inspect youshandefeiyang/linkvirel:latest` 查看实际支持的平台。
+`Docker Hub multi-architecture image` 构建 `linux/amd64`、`linux/arm64`、`linux/arm/v7` 并发布到 Docker Hub。PR 只构建，不登录或发布；默认分支推送更新 `latest`，`v*` 标签推送发布同名镜像标签（例如 `:v1.0.0`），手动运行仅在勾选 `publish` 时发布所选分支或标签，不更新 `latest`。发布前在仓库 Settings → Secrets and variables → Actions 中配置：Secrets `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`（Read & Write 权限的 Docker Hub 访问令牌），Variables `DOCKERHUB_IMAGE`（如 `yourname/linkvirel`，账号须对该仓库有写权限）。未设置 `DOCKERHUB_IMAGE` 时工作流直接失败。首次发布后，可用 `docker buildx imagetools inspect yourname/linkvirel:latest` 查看实际支持的平台。
 
 ## 许可证
 
