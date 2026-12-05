@@ -169,7 +169,7 @@ Docker 模式通过容器的 `LINKVIREL_*` 环境变量配置（镜像入口为 
 | --- | --- |
 | `image` | 把 `yourname` 改成你的 Docker Hub 用户名 |
 | `ports` | 左边是 NAS 上的端口，默认 `28765`；只允许本机反向代理访问时写 `"127.0.0.1:28765:28765"` |
-| `LINKVIREL_PUBLIC_BASE_URLS` | 使用域名访问（尤其经反向代理的 HTTPS）时填 `'["https://你的域名"]'`；只用 IP:端口 访问保持 `"[]"` |
+| `LINKVIREL_PUBLIC_BASE_URLS` | 使用域名访问（尤其经反向代理的 HTTPS）时填 `https://你的域名`，多个用逗号分隔；只用 IP:端口 访问保持留空 |
 | `LINKVIREL_API_TOKEN` | 公网部署建议设置，网页在「访问凭证」中填写；留空则任何人都能创建短链 |
 
 ```bash
@@ -274,7 +274,7 @@ JSON 和环境变量都在启动时读取，修改后需要重启；二进制重
 | 键 | 省略或留空时 |
 | --- | --- |
 | `LINKVIREL_CORS_ENABLED` | `true` |
-| `LINKVIREL_PUBLIC_BASE_URLS` | `[]`，按请求 Host 生成 HTTP 短链 |
+| `LINKVIREL_PUBLIC_BASE_URLS` | 按请求 Host 生成 HTTP 短链 |
 | `LINKVIREL_REDIS_PORT` | `6379` |
 | `LINKVIREL_REDIS_PASSWORD` | 不发送 AUTH |
 | `LINKVIREL_REDIS_DB` | `0` |
@@ -282,7 +282,7 @@ JSON 和环境变量都在启动时读取，修改后需要重启；二进制重
 | `LINKVIREL_API_TOKEN` | 不启用创建认证 |
 | `LINKVIREL_SHORT_TTL_SECS` | `0`，新短链永久有效 |
 
-域名数组是 JSON。Compose YAML 中写成 `LINKVIREL_PUBLIC_BASE_URLS: '["https://v1.mk","https://d1.mk"]'`；在 Portainer、NAS 的环境变量表格或 `docker run --env-file` 中直接写 `["https://v1.mk","https://d1.mk"]`，不要再加外层引号。
+域名直接填完整地址，多个用逗号分隔，例如 `https://v1.mk,https://d1.mk`（Compose 中写 `LINKVIREL_PUBLIC_BASE_URLS: "https://v1.mk,https://d1.mk"`）。也兼容 JSON 数组 `["https://v1.mk","https://d1.mk"]`、漏写引号的 `[https://v1.mk]`、外层多余的引号和中文逗号。每个地址必须带 `http://` 或 `https://`，只能包含协议、域名和可选端口，不能带路径，否则拒绝启动。
 
 其他 JSON 字段对应 `LINKVIREL_` 加大写字段名，例如 `cache_capacity` 对应 `LINKVIREL_CACHE_CAPACITY`，`host` 对应 `LINKVIREL_HOST`，日志级别为 `LINKVIREL_LOG_FILTER`。以 `LINKVIREL_` 开头但不认识的键会让程序拒绝启动，便于发现拼写错误。不要把真实凭据提交到仓库。
 

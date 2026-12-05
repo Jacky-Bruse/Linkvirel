@@ -26,8 +26,8 @@ services:
       - "28765:28765"
     environment:
       LINKVIREL_REDIS_HOST: redis
-      # 访问短链的地址，如 '["https://s.example.com"]'；[] 表示按访问时的 IP:端口 生成 http 短链
-      LINKVIREL_PUBLIC_BASE_URLS: "[]"
+      # 访问短链的域名，如 https://s.example.com，多个用逗号分隔；留空则按访问时的 IP:端口 生成 http 短链
+      LINKVIREL_PUBLIC_BASE_URLS: ""
       # 设置后创建短链需要此令牌（网页「访问凭证」里填写）；公网部署建议设置
       LINKVIREL_API_TOKEN: ""
       # 新短链默认有效期（秒），0 为永久

@@ -274,11 +274,7 @@ impl Config {
             let parsed = if matches!(field.as_str(), "redis_password" | "redis_username") {
                 Value::String(value)
             } else if field == "public_base_urls" {
-                if value.trim().is_empty() {
-                    Value::Array(Vec::new())
-                } else {
-                    serde_json::from_str::<Value>(&value).map_err(|_| "LINKVIREL_PUBLIC_BASE_URLS must be a JSON array such as [\"https://s.example\"]; in a dotenv file wrap it in single quotes (values omitted)")?
-                }
+                url_list(&value)
             } else if value.trim().is_empty() {
                 Value::Null
             } else if matches!(
@@ -537,6 +533,31 @@ fn build_redis_url(
     Ok(redis)
 }
 
+/// LINKVIREL_PUBLIC_BASE_URLS from an environment variable. A JSON array is used as is;
+/// anything else is read as a plain list, because NAS/Portainer forms make exact JSON easy
+/// to get wrong: `https://a`, `[https://a]`, `'["https://a"]'`, `https://a，https://b`.
+/// Each entry is still validated by normalize_public_base, so garbage is rejected there.
+fn url_list(value: &str) -> Value {
+    if let Ok(array @ Value::Array(_)) = serde_json::from_str::<Value>(value) {
+        return array;
+    }
+    const QUOTES: &[char] = &['\'', '"', '“', '”', '‘', '’'];
+    let unquote = |text: &str| text.trim().trim_matches(QUOTES).trim().to_owned();
+    let whole = unquote(value);
+    let inner = whole
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(&whole);
+    Value::Array(
+        inner
+            .split([',', '，'])
+            .map(unquote)
+            .filter(|url| !url.is_empty())
+            .map(Value::String)
+            .collect(),
+    )
+}
+
 fn normalize_public_base(raw: &str) -> Result<String, String> {
     if raw.trim().is_empty() {
         return Ok(String::new());
@@ -776,6 +797,38 @@ mod tests {
             Ok(MAX_SHORT_TTL_SECS)
         );
         assert!(ttl(r#"{"short_ttl_secs":3153600001}"#).is_err());
+    }
+
+    #[test]
+    fn base_url_variable_accepts_json_and_plain_lists() {
+        let urls = |value: &str| {
+            let values = HashMap::from([
+                ("LINKVIREL_REDIS_HOST".to_owned(), "redis".to_owned()),
+                ("LINKVIREL_PUBLIC_BASE_URLS".to_owned(), value.to_owned()),
+            ]);
+            Config::from_env_values(values).map(|config| config.public_base_urls)
+        };
+        let one = Ok(vec!["https://d.xixia.win".to_owned()]);
+        for value in [
+            r#"["https://d.xixia.win"]"#,
+            "https://d.xixia.win",
+            "[https://d.xixia.win]",
+            r#"'["https://d.xixia.win"]'"#,
+            "['https://d.xixia.win']",
+            "[“https://d.xixia.win”]",
+            " https://d.xixia.win/ ",
+        ] {
+            assert_eq!(urls(value), one, "{value}");
+        }
+        let two = Ok(vec!["https://a.mk".to_owned(), "https://b.mk".to_owned()]);
+        assert_eq!(urls("https://a.mk, https://b.mk"), two);
+        assert_eq!(urls("https://a.mk，https://b.mk"), two);
+        for empty in ["", "[]", r#""[]""#, "''"] {
+            assert_eq!(urls(empty), Ok(Vec::new()), "{empty}");
+        }
+        for invalid in ["not-a-url", "d.xixia.win", "https://d.xixia.win/path"] {
+            assert!(urls(invalid).is_err(), "accepted {invalid}");
+        }
     }
 
     #[test]
