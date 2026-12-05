@@ -90,6 +90,9 @@ struct Args {
     /// Docker mode: read only this dotenv file, without process-environment fallback.
     #[arg(long, conflicts_with_all = ["config", "init_config"])]
     env_file: Option<PathBuf>,
+    /// Container mode: read LINKVIREL_* from the environment set by Compose/Portainer.
+    #[arg(long, conflicts_with_all = ["config", "env_file", "init_config"])]
+    env: bool,
     /// Atomically create the default JSON template if absent, then exit.
     #[arg(long, conflicts_with_all = ["check_config", "healthcheck"])]
     init_config: bool,
@@ -236,11 +239,31 @@ impl Config {
                 return Err(format!("required dotenv key is missing: {key}"));
             }
         }
+        Self::from_env_values(values)
+    }
+
+    /// Container mode: LINKVIREL_* from the process environment, which the container
+    /// runtime (Compose, Portainer, a NAS UI) fully controls. Only the Redis host is
+    /// required; omitted keys use their defaults.
+    pub fn from_process_env() -> Result<Self, String> {
+        let mut values = HashMap::new();
+        for (key, value) in std::env::vars_os() {
+            if let (Ok(key), Ok(value)) = (key.into_string(), value.into_string())
+                && key.starts_with("LINKVIREL_")
+            {
+                values.insert(key, value);
+            }
+        }
+        Self::from_env_values(values)
+    }
+
+    /// Shared by the dotenv-file and process-environment modes.
+    fn from_env_values(values: HashMap<String, String>) -> Result<Self, String> {
         if values
             .get("LINKVIREL_REDIS_HOST")
             .is_none_or(|value| value.trim().is_empty())
         {
-            return Err("LINKVIREL_REDIS_HOST must not be empty in Docker dotenv mode".into());
+            return Err("LINKVIREL_REDIS_HOST must not be empty in Docker mode".into());
         }
         let mut object = Map::new();
         for (key, value) in values {
@@ -254,7 +277,7 @@ impl Config {
                 if value.trim().is_empty() {
                     Value::Array(Vec::new())
                 } else {
-                    serde_json::from_str::<Value>(&value).map_err(|_| "LINKVIREL_PUBLIC_BASE_URLS must be a JSON array; use single quotes around the whole array (values omitted)")?
+                    serde_json::from_str::<Value>(&value).map_err(|_| "LINKVIREL_PUBLIC_BASE_URLS must be a JSON array such as [\"https://s.example\"]; in a dotenv file wrap it in single quotes (values omitted)")?
                 }
             } else if value.trim().is_empty() {
                 Value::Null
@@ -546,6 +569,17 @@ fn normalize_public_base(raw: &str) -> Result<String, String> {
 }
 
 fn load_selected(args: Args) -> Result<LoadedConfig, String> {
+    if args.env {
+        return Ok(LoadedConfig {
+            config: Config::from_process_env()?,
+            // Display label for logs only; no file is read.
+            source: PathBuf::from("process environment"),
+            created: false,
+            init_only: false,
+            check_only: args.check_config,
+            healthcheck: args.healthcheck,
+        });
+    }
     if let Some(path) = args.env_file {
         let source = absolute_path(&path)?;
         let config = Config::from_env_file(&source)?;
@@ -742,6 +776,31 @@ mod tests {
             Ok(MAX_SHORT_TTL_SECS)
         );
         assert!(ttl(r#"{"short_ttl_secs":3153600001}"#).is_err());
+    }
+
+    #[test]
+    fn process_environment_mode_needs_only_the_redis_host() {
+        fn values(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect()
+        }
+        assert!(Config::from_env_values(values(&[])).is_err());
+        assert!(Config::from_env_values(values(&[("LINKVIREL_REDIS_HOST", " ")])).is_err());
+        let pairs = [
+            ("LINKVIREL_REDIS_HOST", "redis"),
+            ("LINKVIREL_PUBLIC_BASE_URLS", r#"["https://s.example"]"#),
+            ("LINKVIREL_SHORT_TTL_SECS", "60"),
+        ];
+        let config = Config::from_env_values(values(&pairs)).unwrap();
+        assert_eq!(config.redis_url, "redis://redis:6379/0");
+        assert_eq!(config.public_base_urls, ["https://s.example"]);
+        assert_eq!(config.short_ttl_secs, 60);
+        assert_eq!(config.listen.port(), DEFAULT_PORT);
+        assert!(Args::try_parse_from(["Linkvirel", "--env"]).is_ok());
+        assert!(Args::try_parse_from(["Linkvirel", "--env", "--config", "a.json"]).is_err());
+        assert!(Args::try_parse_from(["Linkvirel", "--env", "--env-file", ".env"]).is_err());
     }
 
     #[test]

@@ -19,6 +19,7 @@ WORKDIR /app
 COPY --from=build /build/target/release/Linkvirel /usr/local/bin/Linkvirel
 USER 10001:10001
 EXPOSE 28765
+# Configuration comes from LINKVIREL_* environment variables (Compose, Portainer or a NAS UI).
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-    CMD ["/usr/local/bin/Linkvirel", "--env-file", "/app/.env", "--healthcheck"]
-ENTRYPOINT ["/usr/local/bin/Linkvirel", "--env-file", "/app/.env"]
+    CMD ["/usr/local/bin/Linkvirel", "--env", "--healthcheck"]
+ENTRYPOINT ["/usr/local/bin/Linkvirel", "--env"]

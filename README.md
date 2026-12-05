@@ -29,7 +29,7 @@ Linkvirel 是基于 Rust、Axum 和 Redis 的短链接服务：创建短链、�
 - Redis 为唯一持久存储，主机、端口、密码分别配置，支持逻辑 DB 编号和多实例部署。
 - 有界本地缓存、同 key 并发回源合并、Redis 连接复用和并发预算。
 - 可开启或关闭 CORS，可选 Bearer 令牌保护创建接口。
-- 二进制/PM2 使用 JSON；Docker 明确使用挂载的 `.env`，配置来源不会混用。
+- 二进制/PM2 使用 JSON；Docker 使用 `LINKVIREL_*` 环境变量，可直接在 Portainer 或 NAS 界面填写，配置来源不会混用。
 
 <a id="deployment"></a>
 
@@ -148,53 +148,58 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 /www/server/nginx/sbin/nginx -s reload
 ```
 
-## 部署三：Docker / Docker Compose
+## 部署三：Docker（NAS / Portainer / Compose）
 
-镜像由 GitHub Actions 发布到 Docker Hub 的 `<DOCKERHUB_USERNAME>/linkvirel` 仓库（下文以 `yourname/linkvirel` 代指）。首次发布成功后可直接拉取 `yourname/linkvirel:latest`，无需在本机编译。镜像支持 `linux/amd64`、`linux/arm64`，Docker 会自动选择匹配当前主机的版本。
+镜像由 GitHub Actions 发布到 Docker Hub 的 `<DOCKERHUB_USERNAME>/linkvirel` 仓库（下文以 `yourname/linkvirel` 代指），支持 `linux/amd64`、`linux/arm64`，Docker 会自动选择匹配当前主机的版本。
 
-Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；程序仅解析 `--env-file` 指定的文件，不回退宿主或容器进程环境。仅传 Docker 的 `--env-file` 参数不能代替挂载文件。
+Docker 模式通过容器的 `LINKVIREL_*` 环境变量配置（镜像入口为 `Linkvirel --env`），不读取 JSON，也不需要挂载任何文件。只有 `LINKVIREL_REDIS_HOST` 必填，其余不写则使用默认值，规则见下文「Docker 环境变量规则」。
 
-### Compose：应用 + Redis
+### Portainer / NAS / Compose：应用 + Redis
 
-需要 Docker Compose **2.30+**，以支持必需的 raw env 文件配置。只用两个镜像（应用与 Redis），部署目录只需 `docker-compose.yaml` 和 `.env` 两个文件，无需克隆仓库：
+[`docker-compose.yaml`](https://github.com/Jacky-Bruse/Linkvirel/blob/HEAD/docker-compose.yaml) 是一个独立文件，只用应用与 Redis 两个镜像，不依赖 `.env` 或其他文件：
+
+- **Portainer**：Stacks → Add stack → Web editor，粘贴文件内容，按注释修改后点 Deploy the stack。
+- **群晖 Container Manager**：项目 → 新增，选一个空文件夹作为路径，来源选「创建 docker-compose.yml」，粘贴文件内容并修改后完成。
+- **命令行**：下载文件，修改后执行 `docker compose up -d`。
+
+部署前至少检查以下几处：
+
+| 位置 | 说明 |
+| --- | --- |
+| `image` | 把 `yourname` 改成你的 Docker Hub 用户名 |
+| `ports` | 左边是 NAS 上的端口，默认 `28765`；只允许本机反向代理访问时写 `"127.0.0.1:28765:28765"` |
+| `LINKVIREL_PUBLIC_BASE_URLS` | 使用域名访问（尤其经反向代理的 HTTPS）时填 `'["https://你的域名"]'`；只用 IP:端口 访问保持 `"[]"` |
+| `LINKVIREL_API_TOKEN` | 公网部署建议设置，网页在「访问凭证」中填写；留空则任何人都能创建短链 |
 
 ```bash
-mkdir linkvirel && cd linkvirel
 curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/docker-compose.yaml -o docker-compose.yaml
-curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/.env.example -o .env
-# 编辑 .env；内置 Redis 使用 LINKVIREL_REDIS_HOST=redis、端口 6379，密码留空
-# DOCKERHUB_USERNAME 改成你的 Docker Hub 用户名，与 Actions Secret 同值；未设置时 Compose 直接报错
-docker compose pull
-# 单实例应用和持久化 Redis
+# 按上表修改后启动
 docker compose up -d
 curl -f http://127.0.0.1:28765/api/healthz
 ```
 
-更新应用镜像时执行 `docker compose pull app` 后再 `docker compose up -d app`，重启期间会有几秒不可用。应用直接发布端口：宿主端口由 `.env` 中的 `HTTP_PORT` 控制（默认 28765），映射到容器内的 `LINKVIREL_PORT`（空值为 28765）；`HTTP_PORT` 不属于应用业务配置。只允许本机反向代理（如宝塔 Nginx）访问时，把 `HTTP_PORT` 写成 `127.0.0.1:28765`。单实例不支持 `--scale`，多个副本会争用同一宿主端口。
+更新镜像：Portainer 在 Stack 页面点 Update the stack 并打开 Re-pull image；命令行执行 `docker compose pull app` 后再 `docker compose up -d app`；群晖在 Container Manager 中重新拉取镜像后重建项目。重启期间会有几秒不可用。修改环境变量或端口后需要重新部署（重建容器），单纯重启容器不会生效。
 
-Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_host_path: false` 防止缺失文件变成目录。应用以 UID/GID `10001` 运行；挂载文件需要对该容器用户可读，请按部署环境安排权限，并勿提交真实凭据。Redis 开启 AOF，数据在 `redis-data` 命名卷；`docker compose down` 保留数据，`down -v` 会删除该卷。更新应用镜像不会触碰 Redis 数据。
+Redis 开启 AOF，数据保存在 `redis-data` 命名卷；更新镜像不会触碰数据，但删除 Stack 或项目时如果同时删除卷，短链会一起删除。应用以 UID/GID `10001`、只读文件系统运行；单实例不支持扩容副本。
 
 ### 已有 Redis，直接 Docker 运行
 
 ```bash
-# 在尚无 .env 的部署目录下载模板；已有配置时跳过此行
-curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/.env.example -o .env
-# 编辑 .env：将 LINKVIREL_REDIS_HOST、LINKVIREL_REDIS_PORT、LINKVIREL_REDIS_PASSWORD 改成容器可访问的 Redis 连接信息
-# 下面假设 .env 的 LINKVIREL_PORT=28765
+curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/.env.example -o linkvirel.env
+# 编辑 linkvirel.env：至少填写 LINKVIREL_REDIS_HOST（容器能访问到的 Redis 地址）及密码等
 # yourname 换成你的 Docker Hub 用户名
 docker pull yourname/linkvirel:latest
 docker run -d --name linkvirel --restart unless-stopped \
-  --mount type=bind,src="$(pwd)/.env",dst=/app/.env,readonly \
-  -p 28765:28765 yourname/linkvirel:latest
+  --env-file linkvirel.env -p 28765:28765 yourname/linkvirel:latest
 ```
 
-挂载文件需能被容器的 UID/GID `10001` 读取。镜像入口固定为 `Linkvirel --env-file /app/.env`；没有挂载文件或缺少核心配置时明确失败，不会生成 JSON。镜像健康检查同样读取该文件，通过程序自身的 `--healthcheck` 检查本地 `/api/healthz`，兼容自定义监听端口；Redis 就绪状态另见 `/api/readyz`。
+`docker run --env-file` 会原样保留引号，值两边不要加引号，也不要写行尾注释。镜像健康检查使用同一组环境变量，通过程序自身的 `--healthcheck` 检查本地 `/api/healthz`，兼容自定义监听端口；Redis 就绪状态另见 `/api/readyz`。
 
 <a id="configuration"></a>
 
 ## 配置
 
-[`Linkvirel.example.json`](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/Linkvirel.example.json) 是二进制/PM2 示例，[`.env.example`](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/.env.example) 是 Docker 示例。JSON 为扁平对象；普通字段缺失、`null` 或空字符串按默认值处理。`public_base_urls` 必须是数组，留空使用 `[]`（也接受缺失或 `null`），不能用空字符串代替。`redis_password` 的非空内容原样保留，包括空格。无效类型、非法值和未知业务字段会报错。
+[`Linkvirel.example.json`](https://github.com/Jacky-Bruse/Linkvirel/blob/HEAD/Linkvirel.example.json) 是二进制/PM2 示例，[`.env.example`](https://github.com/Jacky-Bruse/Linkvirel/blob/HEAD/.env.example) 是 `docker run --env-file` 示例，Compose 直接在 [`docker-compose.yaml`](https://github.com/Jacky-Bruse/Linkvirel/blob/HEAD/docker-compose.yaml) 中填写环境变量。JSON 为扁平对象；普通字段缺失、`null` 或空字符串按默认值处理。`public_base_urls` 必须是数组，留空使用 `[]`（也接受缺失或 `null`），不能用空字符串代替。`redis_password` 的非空内容原样保留，包括空格。无效类型、非法值和未知业务字段会报错。
 
 ```json
 {
@@ -259,38 +264,26 @@ curl -sS http://127.0.0.1:28765/short \
 curl -I http://127.0.0.1:28765/alias-demo -H 'Host: d1.mk'
 ```
 
-JSON 和 `.env` 都在启动时读取，修改后需要重启；二进制重新启动，PM2 使用 `pm2 restart Linkvirel`。Docker 修改 `.env` 后应重建 app 容器，特别是端口变化时，不能只执行 `docker compose restart`：
+JSON 和环境变量都在启动时读取，修改后需要重启；二进制重新启动，PM2 使用 `pm2 restart Linkvirel`。Docker 修改环境变量或端口后需要重新部署以重建容器（Portainer 点 Update the stack，命令行执行 `docker compose up -d`），单纯重启容器不会生效。
 
-```bash
-docker compose up -d --force-recreate app
-```
+### Docker 环境变量规则
 
-重建让应用重新读取挂载文件，也让端口映射随 `HTTP_PORT`、`LINKVIREL_PORT` 更新。
+只有 `LINKVIREL_REDIS_HOST` 必填且不能为空；其余键都可以省略，省略或留空时使用默认值：
 
-### Docker `.env` 规则
-
-以下八个键**必须出现**；不是只把它们设为宿主环境变量：
-
-| 键 | 空值语义 |
+| 键 | 省略或留空时 |
 | --- | --- |
-| `LINKVIREL_CORS_ENABLED` | 默认 `true` |
-| `LINKVIREL_PUBLIC_BASE_URLS` | 默认 `[]`，按请求 Host 生成 HTTP 短链 |
-| `LINKVIREL_REDIS_HOST` | 不允许空值 |
-| `LINKVIREL_REDIS_PORT` | 默认 `6379` |
+| `LINKVIREL_CORS_ENABLED` | `true` |
+| `LINKVIREL_PUBLIC_BASE_URLS` | `[]`，按请求 Host 生成 HTTP 短链 |
+| `LINKVIREL_REDIS_PORT` | `6379` |
 | `LINKVIREL_REDIS_PASSWORD` | 不发送 AUTH |
-| `LINKVIREL_REDIS_DB` | 默认 `0` |
-| `LINKVIREL_PORT` | 默认 `28765` |
+| `LINKVIREL_REDIS_DB` | `0` |
+| `LINKVIREL_PORT` | `28765`，容器内监听端口 |
 | `LINKVIREL_API_TOKEN` | 不启用创建认证 |
+| `LINKVIREL_SHORT_TTL_SECS` | `0`，新短链永久有效 |
 
-域名数组用单引号包裹 JSON，避免 dotenv 引号被误解：
+域名数组是 JSON。Compose YAML 中写成 `LINKVIREL_PUBLIC_BASE_URLS: '["https://v1.mk","https://d1.mk"]'`；在 Portainer、NAS 的环境变量表格或 `docker run --env-file` 中直接写 `["https://v1.mk","https://d1.mk"]`，不要再加外层引号。
 
-```dotenv
-LINKVIREL_PUBLIC_BASE_URLS='["https://v1.mk","https://d1.mk"]'
-```
-
-其他 JSON 字段对应 `LINKVIREL_` 加大写字段名，例如 `cache_capacity` 对应 `LINKVIREL_CACHE_CAPACITY`；`host` 对应 `LINKVIREL_HOST`。高级配置见示例文件。日志通过 `log_filter` 配置。
-
-`.env` 不进行宿主环境插值。密码等字面量含 `$` 时，使用单引号包裹，或把美元符号写成 `\$`；未转义的 `$` 会被拒绝。不要把真实 `.env` 或 JSON 凭据提交到仓库。
+其他 JSON 字段对应 `LINKVIREL_` 加大写字段名，例如 `cache_capacity` 对应 `LINKVIREL_CACHE_CAPACITY`，`host` 对应 `LINKVIREL_HOST`，日志级别为 `LINKVIREL_LOG_FILTER`。以 `LINKVIREL_` 开头但不认识的键会让程序拒绝启动，便于发现拼写错误。不要把真实凭据提交到仓库。
 
 ## Redis 兼容、多实例与缓存
 
@@ -322,7 +315,7 @@ Redis 是唯一的短链存储，Redis 未开启持久化时重启会丢失全�
 ### 创建短链：配置和使用 `api_token`
 
 - **二进制 / PM2**：在现有 `Linkvirel.json` 中设置 `"api_token": "your-token"`。
-- **Docker**：在挂载到 `/app/.env` 的文件中设置 `LINKVIREL_API_TOKEN=your-token`；即使不启用也要保留该键，此时值留空。
+- **Docker**：设置环境变量 `LINKVIREL_API_TOKEN`（Compose 中写 `LINKVIREL_API_TOKEN: "your-token"`）；留空或不写即不启用。
 
 可用 `openssl rand -hex 32` 生成令牌。修改配置后重启进程或重新创建容器。留空时不校验令牌；启用后，仅 `POST /api/short` 和 `POST /short` 需要令牌，短链访问、存活与就绪检查均不需要。该令牌不是 Docker Hub 或 GitHub 的凭据。
 

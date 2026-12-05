@@ -1,3 +1,5 @@
+# 可直接粘贴到 Portainer 的 Stack 或 NAS（如群晖 Container Manager）的项目中，
+# 修改下方标注的几处后部署即可；不需要 .env 或其他文件。
 services:
   redis:
     image: redis:7-alpine
@@ -13,22 +15,21 @@ services:
     networks: [backend]
 
   app:
-    image: "${DOCKERHUB_USERNAME:?set DOCKERHUB_USERNAME in .env to your Docker Hub username}/linkvirel"
+    # 把 yourname 改成你的 Docker Hub 用户名
+    image: yourname/linkvirel:latest
     restart: unless-stopped
-    env_file:
-      - path: ./.env
-        required: true
-        format: raw
-    volumes:
-      - type: bind
-        source: ./.env
-        target: /app/.env
-        read_only: true
-        bind:
-          create_host_path: false
-    # Single instance, published directly: host HTTP_PORT -> the app's LINKVIREL_PORT.
     ports:
-      - "${HTTP_PORT:-28765}:${LINKVIREL_PORT:-28765}"
+      # 左边是 NAS 上的端口，可按需修改；只允许本机反向代理访问时写 "127.0.0.1:28765:28765"
+      - "28765:28765"
+    environment:
+      LINKVIREL_REDIS_HOST: redis
+      # 访问短链的地址，如 '["https://s.example.com"]'；[] 表示按访问时的 IP:端口 生成 http 短链
+      LINKVIREL_PUBLIC_BASE_URLS: "[]"
+      # 设置后创建短链需要此令牌（网页「访问凭证」里填写）；公网部署建议设置
+      LINKVIREL_API_TOKEN: ""
+      # 新短链默认有效期（秒），0 为永久
+      LINKVIREL_SHORT_TTL_SECS: "0"
+      # 其他可选项（LINKVIREL_ 前缀，如 LINKVIREL_REDIRECT_STATUS）见 README，不写则用默认值
     depends_on:
       redis:
         condition: service_healthy
