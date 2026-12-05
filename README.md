@@ -181,7 +181,7 @@ curl -f http://127.0.0.1:28765/api/healthz
 
 更新镜像：Portainer 在 Stack 页面点 Update the stack 并打开 Re-pull image；命令行执行 `docker compose pull app` 后再 `docker compose up -d app`；群晖在 Container Manager 中重新拉取镜像后重建项目。重启期间会有几秒不可用。修改环境变量或端口后需要重新部署（重建容器），单纯重启容器不会生效。
 
-Redis 开启 AOF，数据保存在 `redis-data` 命名卷；更新镜像不会触碰数据，但删除 Stack 或项目时如果同时删除卷，短链会一起删除。应用以 UID/GID `10001`、只读文件系统运行；单实例不支持扩容副本。
+Redis 开启 AOF，数据保存在 `redis-data` 命名卷；更新镜像不会触碰数据，但删除 Stack 或项目时如果同时删除卷，短链会一起删除。应用以 UID/GID `10001`、只读文件系统运行；单实例不支持扩容副本。容器名固定为 `linkvirel-app` 和 `linkvirel-redis`，同一台机器上已有同名容器（如之前手动创建或另一个 Stack 的）时部署会失败，需先删除旧容器或修改 `container_name`。
 
 ### 已有 Redis，直接 Docker 运行
 
