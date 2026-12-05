@@ -154,21 +154,23 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 
 Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；程序仅解析 `--env-file` 指定的文件，不回退宿主或容器进程环境。仅传 Docker 的 `--env-file` 参数不能代替挂载文件。
 
-### Compose：单实例或三个实例
+### Compose：应用 + Redis
 
-需要 Docker Compose **2.30+**，以支持必需的 raw env 文件配置。在项目目录运行以下命令，仓库只用于提供 Compose 文件、Nginx 配置和 `.env` 模板。
+需要 Docker Compose **2.30+**，以支持必需的 raw env 文件配置。只用两个镜像（应用与 Redis），部署目录只需 `docker-compose.yaml` 和 `.env` 两个文件，无需克隆仓库：
 
 ```bash
-cp .env.example .env
+mkdir linkvirel && cd linkvirel
+curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/docker-compose.yaml -o docker-compose.yaml
+curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/.env.example -o .env
 # 编辑 .env；内置 Redis 使用 LINKVIREL_REDIS_HOST=redis、端口 6379，密码留空
 # DOCKERHUB_USERNAME 改成你的 Docker Hub 用户名，与 Actions Secret 同值；未设置时 Compose 直接报错
 docker compose pull
-# 三个应用实例、Nginx 和持久化 Redis
-docker compose up -d --scale app=3
+# 单实例应用和持久化 Redis
+docker compose up -d
 curl -f http://127.0.0.1:28765/api/healthz
 ```
 
-单实例使用 `docker compose up -d`。更新应用镜像时，先执行 `docker compose pull app`，再用相同的启动命令（保留原副本数）。应用不发布宿主端口，没有固定 `container_name`，所以扩容不会端口冲突。Nginx 用模板读取 `LINKVIREL_PORT`，空值采用 28765；代理保留原始 `Host` 和外部端口。Nginx 自身监听 28765；宿主映射由 `.env` 中的 `HTTP_PORT` 控制，默认同为 28765，它不属于应用业务配置。
+更新应用镜像时执行 `docker compose pull app` 后再 `docker compose up -d app`，重启期间会有几秒不可用。应用直接发布端口：宿主端口由 `.env` 中的 `HTTP_PORT` 控制（默认 28765），映射到容器内的 `LINKVIREL_PORT`（空值为 28765）；`HTTP_PORT` 不属于应用业务配置。只允许本机反向代理（如宝塔 Nginx）访问时，把 `HTTP_PORT` 写成 `127.0.0.1:28765`。单实例不支持 `--scale`，多个副本会争用同一宿主端口。
 
 Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_host_path: false` 防止缺失文件变成目录。应用以 UID/GID `10001` 运行；挂载文件需要对该容器用户可读，请按部署环境安排权限，并勿提交真实凭据。Redis 开启 AOF，数据在 `redis-data` 命名卷；`docker compose down` 保留数据，`down -v` 会删除该卷。更新应用镜像不会触碰 Redis 数据。
 
@@ -257,13 +259,13 @@ curl -sS http://127.0.0.1:28765/short \
 curl -I http://127.0.0.1:28765/alias-demo -H 'Host: d1.mk'
 ```
 
-JSON 和 `.env` 都在启动时读取，修改后需要重启；二进制重新启动，PM2 使用 `pm2 restart Linkvirel`。Docker 修改 `.env` 后应重建 app 与 Nginx 容器，特别是 `LINKVIREL_PORT` 变化时，不能只执行 `docker compose restart`：
+JSON 和 `.env` 都在启动时读取，修改后需要重启；二进制重新启动，PM2 使用 `pm2 restart Linkvirel`。Docker 修改 `.env` 后应重建 app 容器，特别是端口变化时，不能只执行 `docker compose restart`：
 
 ```bash
-docker compose up -d --force-recreate --scale app=3 app nginx
+docker compose up -d --force-recreate app
 ```
 
-单实例部署可将副本数改为 1。重建让应用重新读取挂载文件，也让 Nginx 的 `env_file` 与后端端口模板一起刷新。
+重建让应用重新读取挂载文件，也让端口映射随 `HTTP_PORT`、`LINKVIREL_PORT` 更新。
 
 ### Docker `.env` 规则
 
@@ -288,7 +290,7 @@ LINKVIREL_PUBLIC_BASE_URLS='["https://v1.mk","https://d1.mk"]'
 
 其他 JSON 字段对应 `LINKVIREL_` 加大写字段名，例如 `cache_capacity` 对应 `LINKVIREL_CACHE_CAPACITY`；`host` 对应 `LINKVIREL_HOST`。高级配置见示例文件。日志通过 `log_filter` 配置。
 
-`.env` 不进行宿主环境插值。密码等字面量含 `$` 时，使用单引号包裹，或把美元符号写成 `\$`；未转义的 `$` 会被拒绝。不要把真实 `.env` 或 JSON 凭据提交到仓库。容器中的 Nginx 使用 raw env 文件，仅为后端地址渲染端口，不把代理配置当作应用配置来源。
+`.env` 不进行宿主环境插值。密码等字面量含 `$` 时，使用单引号包裹，或把美元符号写成 `\$`；未转义的 `$` 会被拒绝。不要把真实 `.env` 或 JSON 凭据提交到仓库。
 
 ## Redis 兼容、多实例与缓存
 
