@@ -176,7 +176,7 @@ Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_ho
 
 ```bash
 # 在尚无 .env 的部署目录下载模板；已有配置时跳过此行
-curl -fsSL https://raw.githubusercontent.com/youshandefeiyang/Linkvirel/main/.env.example -o .env
+curl -fsSL https://raw.githubusercontent.com/Jacky-Bruse/Linkvirel/main/.env.example -o .env
 # 编辑 .env：将 LINKVIREL_REDIS_HOST、LINKVIREL_REDIS_PORT、LINKVIREL_REDIS_PASSWORD 改成容器可访问的 Redis 连接信息
 # 下面假设 .env 的 LINKVIREL_PORT=28765
 # yourname 换成你的 Docker Hub 用户名
