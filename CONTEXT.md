@@ -2,6 +2,7 @@
 
 - Rust/Axum 与 Redis-only；二进制名 Linkvirel，crate linkvirel。
 - 二进制/PM2唯一业务配置为JSON。默认读取二进制同目录Linkvirel.json，非cwd；缺文件安全生成，不覆盖已有/错误文件。支持--config、--init-config、--check-config。
+- Docker镜像为rust:alpine静态musl编译、scratch运行（无glibc，规避Docker<20.10.10的seccomp拒绝clone3，如群晖20.10.3），仅amd64/arm64，关闭provenance以兼容老客户端。
 - Docker镜像运行 Linkvirel --env，从容器环境变量读取LINKVIREL_*（Compose/Portainer/NAS界面设置），不读JSON、不挂载文件；仅Redis host必填，其余缺省用默认值，未知LINKVIREL_键拒绝启动。--env-file（dotenv文件、核心八键必须存在）保留给需要文件的场景。
 - 核心默认：cors_enabled=true、public_base_urls=[]、host=0.0.0.0、port=28765、redis_db=0、api_token空。空public地址按请求Host保留外部IP:端口生成HTTP短链；HTTPS显式配置完整public_base_urls域名列表。
 - 多域名按请求Host匹配，未匹配回退首项，[]按访问IP:端口。域名不分割Redis key，同码互通，自指拒绝全部alias。

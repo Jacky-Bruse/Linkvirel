@@ -1,4 +1,7 @@
-FROM rust:1-bookworm AS build
+# Fully static musl build: the image contains no glibc, so it also runs on older Docker
+# (e.g. Synology's 20.10.3) whose seccomp profile rejects glibc's clone3 thread creation.
+FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 # Compile dependencies against stub sources: this layer stays cached until Cargo.toml/Cargo.lock change.
@@ -7,15 +10,11 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
 COPY src ./src
 COPY public ./public
 # COPY keeps the original mtimes; touch so cargo rebuilds the real crate over the stubs.
-RUN touch src/main.rs src/lib.rs && cargo build --release --locked && strip target/release/Linkvirel
+# The release profile already strips symbols.
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
-FROM debian:bookworm-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 10001 linkvirel \
-    && useradd --uid 10001 --gid linkvirel --no-create-home --shell /usr/sbin/nologin linkvirel
-WORKDIR /app
+# Only the binary: TLS roots are compiled in, and Docker injects /etc/resolv.conf and /etc/hosts.
+FROM scratch
 COPY --from=build /build/target/release/Linkvirel /usr/local/bin/Linkvirel
 USER 10001:10001
 EXPOSE 28765

@@ -150,7 +150,7 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 
 ## 部署三：Docker（NAS / Portainer / Compose）
 
-镜像由 GitHub Actions 发布到 Docker Hub 的 `<DOCKERHUB_USERNAME>/linkvirel` 仓库（下文以 `yourname/linkvirel` 代指），支持 `linux/amd64`、`linux/arm64`，Docker 会自动选择匹配当前主机的版本。
+镜像由 GitHub Actions 发布到 Docker Hub 的 `<DOCKERHUB_USERNAME>/linkvirel` 仓库（下文以 `yourname/linkvirel` 代指），支持 `linux/amd64`、`linux/arm64`，Docker 会自动选择匹配当前主机的版本。镜像只包含一个静态编译的程序（基于 `scratch`，约 10MB），不依赖 glibc，因此也能在较老的 Docker（如群晖 Docker 套件 20.10.3）上运行。树莓派需使用 64 位系统（`uname -m` 输出 `aarch64`）。
 
 Docker 模式通过容器的 `LINKVIREL_*` 环境变量配置（镜像入口为 `Linkvirel --env`），不读取 JSON，也不需要挂载任何文件。只有 `LINKVIREL_REDIS_HOST` 必填，其余不写则使用默认值，规则见下文「Docker 环境变量规则」。
 
@@ -159,7 +159,8 @@ Docker 模式通过容器的 `LINKVIREL_*` 环境变量配置（镜像入口为 
 [`docker-compose.yaml`](https://github.com/Jacky-Bruse/Linkvirel/blob/HEAD/docker-compose.yaml) 是一个独立文件，只用应用与 Redis 两个镜像，不依赖 `.env` 或其他文件：
 
 - **Portainer**：Stacks → Add stack → Web editor，粘贴文件内容，按注释修改后点 Deploy the stack。
-- **群晖 Container Manager**：项目 → 新增，选一个空文件夹作为路径，来源选「创建 docker-compose.yml」，粘贴文件内容并修改后完成。
+- **群晖 DSM 7.2（Container Manager）**：项目 → 新增，选一个空文件夹作为路径，来源选「创建 docker-compose.yml」，粘贴文件内容并修改后完成。
+- **群晖 DSM 6.x（Docker 套件）**：没有「项目」功能，用 Portainer 的 Stack 部署，或 SSH 登录后在文件所在目录执行 `docker-compose up -d`（需 docker-compose 1.27 以上）。
 - **命令行**：下载文件，修改后执行 `docker compose up -d`。
 
 部署前至少检查以下几处：
