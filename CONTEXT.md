@@ -9,7 +9,7 @@
 - Redis连接字段为redis_host=127.0.0.1、redis_port=6379、redis_password空（不AUTH），可选redis_username空/redis_tls=false；旧JSON redis_url兼容但不能混用。
 - 运行仅需二进制+JSON，前端资源编译内嵌，不分发public目录，不依赖Node/npm/CDN（PM2为可选守护工具）。
 - JSON/环境变量启动时读取，修改后需重启；Docker修改环境变量或端口需重新部署（重建容器）。
-- Compose为单文件、仅app+redis两个镜像，无Nginx、无.env；app直接发布端口，不支持--scale。
+- Compose为单文件、仅app+redis两个镜像，容器名固定为linkvirel-app/linkvirel-redis，无Nginx、无.env；app直接发布端口，不支持--scale。
 - 日志由log_filter字段控制，默认warn,linkvirel=info，不读取RUST_LOG。Docker高级字段统一LINKVIREL_前缀。
 - PM2 interpreter:none + fork单实例，35秒kill_timeout；多实例需要各自JSON和不同端口，经代理共享public地址与Redis DB。
 - Redis短码string key和URL值保持无前缀，存量TTL不续期。DB不是Cluster槽位。SET NX（有TTL带PX）防覆盖，缓存实例间独立且可能短暂stale。

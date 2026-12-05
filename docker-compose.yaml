@@ -4,6 +4,7 @@ services:
   redis:
     # Alpine（musl）版本，可在老版本 Docker（如群晖 20.10.3）上运行；固定大版本，避免自动升级
     image: redis:8-alpine
+    container_name: linkvirel-redis
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     restart: unless-stopped
     volumes:
@@ -18,6 +19,7 @@ services:
   app:
     # 把 yourname 改成你的 Docker Hub 用户名
     image: yourname/linkvirel:latest
+    container_name: linkvirel-app
     restart: unless-stopped
     ports:
       # 左边是 NAS 上的端口，可按需修改；只允许本机反向代理访问时写 "127.0.0.1:28765:28765"
