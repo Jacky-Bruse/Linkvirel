@@ -150,7 +150,7 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 
 ## 部署三：Docker / Docker Compose
 
-镜像由 GitHub Actions 发布到 Actions Secret `DOCKERHUB_IMAGE` 指定的 Docker Hub 仓库（下文以 `yourname/linkvirel` 代指）。首次发布成功后可直接拉取 `yourname/linkvirel:latest`，无需在本机编译。镜像支持 `linux/amd64`、`linux/arm64`，Docker 会自动选择匹配当前主机的版本。
+镜像由 GitHub Actions 发布到 Docker Hub 的 `<DOCKERHUB_USERNAME>/linkvirel` 仓库（下文以 `yourname/linkvirel` 代指）。首次发布成功后可直接拉取 `yourname/linkvirel:latest`，无需在本机编译。镜像支持 `linux/amd64`、`linux/arm64`，Docker 会自动选择匹配当前主机的版本。
 
 Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；程序仅解析 `--env-file` 指定的文件，不回退宿主或容器进程环境。仅传 Docker 的 `--env-file` 参数不能代替挂载文件。
 
@@ -161,7 +161,7 @@ Docker 模式**必须准备完整 `.env` 文件**，不生成或读取 JSON；�
 ```bash
 cp .env.example .env
 # 编辑 .env；内置 Redis 使用 LINKVIREL_REDIS_HOST=redis、端口 6379，密码留空
-# DOCKERHUB_IMAGE 改成你发布的镜像，与 Actions Secret 同值；未设置时 Compose 直接报错
+# DOCKERHUB_USERNAME 改成你的 Docker Hub 用户名，与 Actions Secret 同值；未设置时 Compose 直接报错
 docker compose pull
 # 三个应用实例、Nginx 和持久化 Redis
 docker compose up -d --scale app=3
@@ -179,7 +179,7 @@ Compose 要求 `.env` 存在，并把它只读绑定为 `/app/.env`，`create_ho
 curl -fsSL https://raw.githubusercontent.com/youshandefeiyang/Linkvirel/main/.env.example -o .env
 # 编辑 .env：将 LINKVIREL_REDIS_HOST、LINKVIREL_REDIS_PORT、LINKVIREL_REDIS_PASSWORD 改成容器可访问的 Redis 连接信息
 # 下面假设 .env 的 LINKVIREL_PORT=28765
-# yourname/linkvirel 换成 DOCKERHUB_IMAGE 的值
+# yourname 换成你的 Docker Hub 用户名
 docker pull yourname/linkvirel:latest
 docker run -d --name linkvirel --restart unless-stopped \
   --mount type=bind,src="$(pwd)/.env",dst=/app/.env,readonly \
@@ -440,7 +440,7 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 
 每个二进制都有独立 `.sha256` 文件。`musl` 仅适用于三个 Linux ABI；Windows/macOS 的文件名按约定保留该后缀，并不使用 musl。六平台 workflow 的配置不等于所有平台已经在本地构建或运行验证，实际结果以对应 GitHub runner 为准。
 
-`Docker Hub multi-architecture image` 在 x86 与 ARM 原生 runner 上分别构建 `linux/amd64`、`linux/arm64`（不经 QEMU 模拟），按 digest 推送后合并为同一个多架构标签；Dockerfile 先单独编译依赖，`Cargo.lock` 不变时依赖层命中 GitHub Actions 缓存。PR 只构建，不登录或发布。默认分支推送只更新 `latest`；`v*` 标签推送只发布同名镜像标签（例如 `:v1.1.0`），不更新 `latest`；手动运行仅在勾选 `publish` 时发布，选默认分支对应 `latest`，选 `v*` 标签对应同名标签。同一分支或标签的新推送会取消仍在进行的旧构建。ARM runner 对公开仓库免费。发布前在仓库 Settings → Secrets and variables → Actions 中配置：三个 Repository secrets：`DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`（Read & Write 权限的 Docker Hub 访问令牌）和 `DOCKERHUB_IMAGE`（如 `yourname/linkvirel`，全小写，账号须对该仓库有写权限）。未设置 `DOCKERHUB_IMAGE` 时工作流直接失败；它作为 Secret 在日志中显示为 `***`，不影响构建和推送。首次发布后，可用 `docker buildx imagetools inspect yourname/linkvirel:latest` 查看实际支持的平台。
+`Docker Hub multi-architecture image` 在 x86 与 ARM 原生 runner 上分别构建 `linux/amd64`、`linux/arm64`（不经 QEMU 模拟），按 digest 推送后合并为同一个多架构标签；Dockerfile 先单独编译依赖，`Cargo.lock` 不变时依赖层命中 GitHub Actions 缓存。PR 只构建，不登录或发布。默认分支推送只更新 `latest`；`v*` 标签推送只发布同名镜像标签（例如 `:v1.1.0`），不更新 `latest`；手动运行仅在勾选 `publish` 时发布，选默认分支对应 `latest`，选 `v*` 标签对应同名标签。同一分支或标签的新推送会取消仍在进行的旧构建。ARM runner 对公开仓库免费。发布前在仓库 Settings → Secrets and variables → Actions 中配置：两个 Repository secrets：`DOCKERHUB_USERNAME`（Docker Hub 用户名，镜像固定发布为 `<用户名>/linkvirel`）和 `DOCKERHUB_TOKEN`（Read & Write 权限的 Docker Hub 访问令牌）。未设置 `DOCKERHUB_USERNAME` 时工作流直接失败；用户名作为 Secret 在日志中显示为 `***`，不影响构建和推送。首次发布后，可用 `docker buildx imagetools inspect yourname/linkvirel:latest` 查看实际支持的平台。
 
 ## 许可证
 

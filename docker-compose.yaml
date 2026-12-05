@@ -13,7 +13,7 @@ services:
     networks: [backend]
 
   app:
-    image: "${DOCKERHUB_IMAGE:?set DOCKERHUB_IMAGE in .env, for example yourname/linkvirel}"
+    image: "${DOCKERHUB_USERNAME:?set DOCKERHUB_USERNAME in .env to your Docker Hub username}/linkvirel"
     restart: unless-stopped
     env_file:
       - path: ./.env
