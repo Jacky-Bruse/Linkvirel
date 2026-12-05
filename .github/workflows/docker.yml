@@ -13,40 +13,44 @@ on:
         default: false
 permissions:
   contents: read
+# A newer push to the same ref supersedes the running build.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 env:
   # Repository variable (Settings > Secrets and variables > Actions > Variables), e.g. yourname/linkvirel
   IMAGE_NAME: docker.io/${{ vars.DOCKERHUB_IMAGE }}
+  PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
 jobs:
+  # Each architecture builds natively on its own runner (no QEMU) and pushes by digest;
+  # the merge job then assembles one multi-architecture tag.
   build:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') || github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
-      - name: Determine whether to publish
-        id: policy
+      - name: Require image variable
         env:
-          PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
           DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
         run: |
           if [ -z "$DOCKERHUB_IMAGE" ]; then
             echo "::error::Set the repository variable DOCKERHUB_IMAGE, for example yourname/linkvirel"
             exit 1
           fi
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@v4
+      - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
       - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ${{ env.IMAGE_NAME }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=tag
-            type=ref,event=pr
-            type=sha,format=long
-            type=raw,value=latest,enable=${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch }}
       - uses: docker/login-action@v4
-        if: steps.policy.outputs.publish == 'true'
+        if: env.PUBLISH == 'true'
         with:
           registry: docker.io
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -55,21 +59,67 @@ jobs:
         id: build
         with:
           context: .
-          platforms: linux/amd64,linux/arm64,linux/arm/v7
-          push: ${{ steps.policy.outputs.publish == 'true' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      - name: Verify the published image index
-        if: steps.policy.outputs.publish == 'true'
-        shell: bash
+          outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=${{ env.PUBLISH }}
+          cache-from: type=gha,scope=linux-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=linux-${{ matrix.arch }}
+      - name: Export digest
+        if: env.PUBLISH == 'true'
         env:
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          docker buildx imagetools inspect --raw "${IMAGE_NAME}@${IMAGE_DIGEST}" | jq -e '
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v7
+        if: env.PUBLISH == 'true'
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    needs: build
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: docker.io
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      # Default branch -> latest only; v* tag -> the same-named tag only.
+      - uses: docker/metadata-action@v6
+        id: meta
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=ref,event=tag
+      - name: Create and verify the multi-architecture tag
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          TAGS: ${{ join(fromJSON(steps.meta.outputs.json).tags, ' ') }}
+        run: |
+          if [ -z "$TAGS" ]; then
+            echo "::error::Only the default branch or a v* tag can be published"
+            exit 1
+          fi
+          tag_args=()
+          for tag in $TAGS; do tag_args+=(-t "$tag"); done
+          sources=()
+          for digest in *; do sources+=("${IMAGE_NAME}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
+          docker buildx imagetools inspect --raw "${TAGS%% *}" | jq -e '
             [.manifests[].platform | select(.os == "linux")] as $linux
             | any($linux[]; .architecture == "amd64")
               and any($linux[]; .architecture == "arm64")
-              and any($linux[]; .architecture == "arm" and .variant == "v7")
           '

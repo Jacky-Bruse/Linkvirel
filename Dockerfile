@@ -1,9 +1,13 @@
 FROM rust:1-bookworm AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
+# Compile dependencies against stub sources: this layer stays cached until Cargo.toml/Cargo.lock change.
+RUN mkdir src && echo 'fn main() {}' > src/main.rs && touch src/lib.rs \
+    && cargo build --release --locked && rm -rf src
 COPY src ./src
 COPY public ./public
-RUN cargo build --release --locked && strip target/release/Linkvirel
+# COPY keeps the original mtimes; touch so cargo rebuilds the real crate over the stubs.
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked && strip target/release/Linkvirel
 
 FROM debian:bookworm-slim
 RUN apt-get update \
