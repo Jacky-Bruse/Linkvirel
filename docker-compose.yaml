@@ -2,7 +2,8 @@
 # 修改下方标注的几处后部署即可；不需要 .env 或其他文件。
 services:
   redis:
-    image: redis:7-alpine
+    # Alpine（musl）版本，可在老版本 Docker（如群晖 20.10.3）上运行；固定大版本，避免自动升级
+    image: redis:8-alpine
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     restart: unless-stopped
     volumes:
