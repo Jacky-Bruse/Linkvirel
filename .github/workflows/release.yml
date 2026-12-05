@@ -6,8 +6,8 @@ on:
         description: Release tag, for example v1.0.0 (existing tag builds its exact commit)
         required: true
         type: string
+  # Only release tags build; main pushes are already compiled and tested by Rust CI.
   push:
-    branches: [main]
     tags: ['v*']
 permissions:
   contents: read

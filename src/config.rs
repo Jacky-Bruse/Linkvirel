@@ -737,7 +737,10 @@ mod tests {
         let ttl = |source: &str| Config::from_json_str(source).map(|config| config.short_ttl_secs);
         assert_eq!(ttl("{}"), Ok(0));
         assert_eq!(ttl(r#"{"short_ttl_secs":""}"#), Ok(0));
-        assert_eq!(ttl(r#"{"short_ttl_secs":3153600000}"#), Ok(MAX_SHORT_TTL_SECS));
+        assert_eq!(
+            ttl(r#"{"short_ttl_secs":3153600000}"#),
+            Ok(MAX_SHORT_TTL_SECS)
+        );
         assert!(ttl(r#"{"short_ttl_secs":3153600001}"#).is_err());
     }
 

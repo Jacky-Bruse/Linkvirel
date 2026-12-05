@@ -423,9 +423,9 @@ Python 客户端、CPU、回环网络和容器转发都可能成为瓶颈，结�
 
 [发布入口](https://github.com/youshandefeiyang/Linkvirel/releases)与文档链接指向指定的项目仓库；工作流定义不表示已有成功发布的附件或镜像；下载与构建状态以 Release 和 Actions 的实际记录为准。实际验证范围见[本轮验收](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/docs/linkvirel-verification.md)。
 
-`Rust CI` 执行格式、Clippy、单元测试、配置测试、真实 Redis 黑盒测试和独立二进制资源测试，并在 Linux amd64/arm64 原生构建。
+`Rust CI` 执行格式、Clippy、单元测试、配置测试、真实 Redis 黑盒测试和独立二进制资源测试，并在 Linux amd64/arm64 原生构建；同一分支或标签的新推送会取消仍在进行的旧检查。
 
-`Build Release Binaries` 在 `main` 分支推送时自动构建六个平台，产物从对应 Actions 运行的 Artifacts 下载。只有 `v*` tag 推送或手动填写 `release_tag` 才发布 GitHub Release。已有 tag 会解析到其实际 commit，全部目标 checkout 同一 SHA；新 tag 使用手动选择的 revision，发布前再检查 tag 没有被移到其他 commit。所有六个目标成功、产物数量完整且每个 SHA256 校验通过后，才发布 Release。
+`Build Release Binaries` 只在推送 `v*` tag 或手动填写 `release_tag` 时运行，构建六个平台并发布 GitHub Release；`main` 分支推送不再触发，日常编译与测试由 `Rust CI` 负责。已有 tag 会解析到其实际 commit，全部目标 checkout 同一 SHA；新 tag 使用手动选择的 revision，发布前再检查 tag 没有被移到其他 commit。所有六个目标成功、产物数量完整且每个 SHA256 校验通过后，才发布 Release。
 
 | 固定产物名 | 实际运行目标 |
 | --- | --- |
