@@ -18,8 +18,9 @@ concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # Repository variable (Settings > Secrets and variables > Actions > Variables), e.g. yourname/linkvirel
-  IMAGE_NAME: docker.io/${{ vars.DOCKERHUB_IMAGE }}
+  # Repository secret (Settings > Secrets and variables > Actions > Secrets), e.g. yourname/linkvirel.
+  # As a secret it shows as *** in logs; the image is still built and pushed normally.
+  IMAGE_NAME: docker.io/${{ secrets.DOCKERHUB_IMAGE }}
   PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
 jobs:
   # Each architecture builds natively on its own runner (no QEMU) and pushes by digest;
@@ -35,12 +36,12 @@ jobs:
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Require image variable
+      - name: Require image secret
         env:
-          DOCKERHUB_IMAGE: ${{ vars.DOCKERHUB_IMAGE }}
+          DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_IMAGE }}
         run: |
           if [ -z "$DOCKERHUB_IMAGE" ]; then
-            echo "::error::Set the repository variable DOCKERHUB_IMAGE, for example yourname/linkvirel"
+            echo "::error::Set the repository secret DOCKERHUB_IMAGE, for example yourname/linkvirel"
             exit 1
           fi
       - uses: actions/checkout@v7
