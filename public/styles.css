@@ -47,9 +47,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
 .brand { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font-size: 21px; font-weight: 650; letter-spacing: -.7px; }
 .brand img { width: 30px; height: 30px; flex-shrink: 0; }
 .header-right { display: flex; align-items: center; gap: 22px; }
-.header-nav { display: flex; align-items: center; gap: 17px; }
-.header-nav a { font-size: 12px; text-decoration: none; color: var(--muted); }
-.header-nav a:hover { color: var(--ink); }
 .theme-picker { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 7px; }
 .theme-picker button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; background: transparent; border: 0; border-radius: 4px; color: var(--muted); }
 .theme-picker button:hover { background: var(--field); color: var(--ink); }
@@ -126,8 +123,6 @@ details[open]>summary>.details-chevron { transform: rotate(180deg); }
   .brand { gap: 7px; font-size: 19px; }
   .brand img { width: 27px; height: 27px; }
   .header-right { gap: 14px; }
-  .header-nav { gap: 12px; }
-  .header-nav a { font-size: 11px; }
   .theme-picker { padding: 2px; gap: 1px; }
   .theme-picker button { width: 25px; height: 27px; }
   .theme-picker svg { width: 15px; height: 15px; }
@@ -152,8 +147,6 @@ details[open]>summary>.details-chevron { transform: rotate(180deg); }
   .brand { gap: 5px; font-size: 18px; }
   .brand img { width: 25px; height: 25px; }
   .header-right { gap: 10px; }
-  .header-nav { gap: 9px; }
-  .header-nav a { font-size: 10px; }
   .theme-picker button { width: 23px; }
   .result-main { flex-wrap: wrap; }
 }
