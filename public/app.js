@@ -125,7 +125,8 @@
       try {
         const entries = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
         if (!Array.isArray(entries)) return [];
-        return entries.filter((entry) => entry && typeof entry.url === 'string' && httpUrl(entry.url) && typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) && (entry.expiresAt === null || Number.isFinite(entry.expiresAt))).slice(0, MAX_HISTORY);
+        // Entries saved before link lifetimes existed have no expiresAt: keep them, expiry unknown.
+        return entries.filter((entry) => entry && typeof entry.url === 'string' && httpUrl(entry.url) && typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) && (entry.expiresAt === undefined || entry.expiresAt === null || Number.isFinite(entry.expiresAt))).slice(0, MAX_HISTORY);
       } catch (_) {
         return [];
       }
@@ -178,7 +179,8 @@
         }
         const expiry = document.createElement('span');
         expiry.className = 'history-expiry';
-        expiry.textContent = entry.expiresAt === null ? '永久' : entry.expiresAt <= Date.now() ? '已过期' : `至 ${formatTime(entry.expiresAt, false)}`;
+        // ponytail: an unknown expiry renders an empty span so the mobile layout (margin-left: auto) stays intact.
+        expiry.textContent = entry.expiresAt === undefined ? '' : entry.expiresAt === null ? '永久' : entry.expiresAt <= Date.now() ? '已过期' : `至 ${formatTime(entry.expiresAt, false)}`;
         const copy = document.createElement('button');
         copy.type = 'button';
         copy.className = 'history-copy';

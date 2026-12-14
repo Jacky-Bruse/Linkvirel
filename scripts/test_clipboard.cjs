@@ -35,6 +35,7 @@ function fixture({
   denyAutomatic = false,
   deferAutomatic = false,
   denyManual = false,
+  storedHistory = null,
 } = {}) {
   let activation = false;
   const state = { text: originalClipboard, writes: [], writeTexts: [], legacyCopies: [], requests: [] };
@@ -148,7 +149,7 @@ function fixture({
       addEventListener() {},
     },
     localStorage: {
-      getItem: () => null,
+      getItem: () => storedHistory,
       setItem() {},
       removeItem() {},
     },
@@ -325,4 +326,19 @@ test('when manual clipboard permission is denied the link stays available for se
   assert.equal(elements['result-section'].hidden, false);
   assert.equal(elements['result-link'].href, shortUrl);
   assert.match(elements.toast.textContent, /手动复制/);
+});
+
+test('history saved before link lifetimes existed is still shown', () => {
+  const createdAt = Date.UTC(2026, 0, 1);
+  const { elements } = fixture({
+    storedHistory: JSON.stringify([
+      { url: 'https://links.example/old', createdAt },
+      { url: 'https://links.example/forever', createdAt, expiresAt: null },
+      { url: 'https://links.example/broken', createdAt, expiresAt: 'soon' },
+    ]),
+  });
+  const rows = elements['history-list'].children;
+  const expiry = (row) => row.children.find((child) => child.className === 'history-expiry').textContent;
+  assert.deepEqual(rows.map((row) => row.children[0].href), ['https://links.example/old', 'https://links.example/forever']);
+  assert.deepEqual(rows.map(expiry), ['', '永久']);
 });
