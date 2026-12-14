@@ -23,7 +23,8 @@ Linkvirel 是基于 Rust、Axum 和 Redis 的短链接服务：创建短链、�
 
 - 支持自动短码与自定义短码，原子创建防止并发覆盖。
 - 短链默认永久有效；网页可选择预设或自定义有效期，API 用 `ttlSecs` 指定。
-- JSON、URL 编码表单、multipart 和标准 Base64 输入。
+- JSON、URL 编码表单、multipart 和标准 Base64 输入，支持自定义长链接字符数上限。
+- 网页生成成功后会尝试自动复制短链。移动端（包括 iOS Safari）请优先通过 HTTPS 访问；若浏览器未允许自动复制，仍可点击「复制」或长按短链手动复制。
 - GET/HEAD 返回相同跳转状态和 `Location`；默认 302，可选 301、307、308。
 - 多域名列表按当前 Host 选择 HTTPS 地址，同一短码可从多个配置域名访问。
 - Redis 为唯一持久存储，主机、端口、密码分别配置，支持逻辑 DB 编号和多实例部署。
@@ -115,6 +116,11 @@ location / {
     proxy_send_timeout 30s;
     proxy_read_timeout 30s;
 
+    # 长链接跳转：适用于编码后约 32 KiB 的目标 URL。
+    proxy_buffer_size 64k;
+    proxy_buffers 4 32k;
+    proxy_busy_buffers_size 64k;
+
     proxy_redirect off;
     proxy_cache off;
     proxy_intercept_errors off;
@@ -147,6 +153,18 @@ HTTPS 站点还应在 `public_base_urls` 中配置实际的 HTTPS 域名，确�
 /www/server/nginx/sbin/nginx -t &&
 /www/server/nginx/sbin/nginx -s reload
 ```
+
+#### 长链接的 Nginx 响应头缓冲区
+
+创建短链成功，但访问时返回 `502`，且 Nginx 日志出现 `upstream sent too big header`，说明包含 `Location` 的上游响应头超过了 [`proxy_buffer_size`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffer_size)。默认值随平台而异，通常是 4 或 8 KiB。
+
+上方完整反代示例已在 `location /` 内设置这三项缓冲区，适用于将 [长链接上限](#自定义长链接字符数上限) 调到 **32768 字符**、跳转目标编码后约 32 KiB 的场景。
+
+修改站点反代配置后执行 `nginx -t && nginx -s reload`（宝塔使用上面的可执行文件路径）。Docker 部署前面另加了 Nginx 反代时同样适用。
+
+缓冲区按**整个上游响应头的字节数**设置，不按 URL 字符数设置。中文、emoji 等做百分号编码后可能超过 64 KiB，需要按实际响应头大小调整以上三项。无需为此调大 `client_max_body_size`：Linkvirel 的创建请求体上限仍为 **256 KiB**；`large_client_header_buffers` 也不控制重定向的响应头。
+
+可用一条接近实际最大长度的链接创建短链，再用 `curl -I https://s.example/abc123`（替换为生成的短链）检查第一跳。正常应收到配置的 3xx 状态和完整的 `Location`，无需跟随跳转。
 
 ## 部署三：Docker（NAS / Portainer / Compose）
 
@@ -182,6 +200,8 @@ curl -f http://127.0.0.1:28765/api/healthz
 更新镜像：Portainer 在 Stack 页面点 Update the stack 并打开 Re-pull image；命令行执行 `docker compose pull app` 后再 `docker compose up -d app`；群晖在 Container Manager 中重新拉取镜像后重建项目。重启期间会有几秒不可用。修改环境变量或端口后需要重新部署（重建容器），单纯重启容器不会生效。
 
 Redis 开启 AOF，数据保存在 `redis-data` 命名卷；更新镜像不会触碰数据，但删除 Stack 或项目时如果同时删除卷，短链会一起删除。应用以 UID/GID `10001`、只读文件系统运行；单实例不支持扩容副本。容器名固定为 `linkvirel-app` 和 `linkvirel-redis`，同一台机器上已有同名容器（如之前手动创建或另一个 Stack 的）时部署会失败，需先删除旧容器或修改 `container_name`。
+
+如果在容器前面另加了 Nginx 反代，长链接可以创建但无法跳转时，见 [长链接的 Nginx 响应头缓冲区](#长链接的-nginx-响应头缓冲区)。
 
 ### 已有 Redis，直接 Docker 运行
 
@@ -236,11 +256,23 @@ docker run -d --name linkvirel --restart unless-stopped \
 | `cache_ttl_secs` | `30` | 正向缓存最长寿命，秒 |
 | `negative_cache_ttl_ms` | `0` | 不存在短码的缓存时长，毫秒；默认关闭 |
 | `short_ttl_secs` | `0` | 新短链默认有效期，秒；`0` 为永久。非 `0` 时也是网页和 `ttlSecs` 可选的上限，最大 100 年 |
+| `max_long_url_chars` | `8192` | 创建短链时，原始 URL 的最大 Unicode 字符数；必须为正整数 |
 | `redirect_status` | `302` | 301、302、307、308 之一 |
 | `cors_origins` | `*` | 允许的 Origin，多个以逗号分隔，仅在 CORS 开启时生效 |
 | `max_concurrent_requests` | `16384` | 每实例 HTTP 并发上限 |
 | `request_timeout_secs` | `10` | HTTP 请求超时，秒 |
 | `log_filter` | `warn,linkvirel=info` | 日志过滤规则，日志输出到标准输出/错误 |
+
+### 自定义长链接字符数上限
+
+不配置时默认为 **8192 个 Unicode 字符（按码点而非字节计数）**。例如要将上限提高到 32768：
+
+- **二进制 / PM2**：在现有 `Linkvirel.json` 中添加或修改 `"max_long_url_chars": 32768`。重启程序；PM2 使用 `pm2 restart Linkvirel`。
+- **Docker**：在 Compose / Portainer 的环境变量（或 `docker run --env-file` 的文件）中添加 `LINKVIREL_MAX_LONG_URL_CHARS=32768`，然后重新部署以重建容器；单纯重启容器不会生效。
+
+该设置只限制**新建**短链，不影响已有短链。多实例部署应使用相同的值，避免不同实例对同一个创建请求产生不同的校验结果。提高字符数上限不会扩大 **256 KiB** 的创建请求体限制（包含 JSON、表单或 Base64 等编码开销），也不会改变反代、浏览器、订阅客户端或目标服务自身的大小限制。
+
+如果使用 Nginx 反代，建议同时检查 [长链接的 Nginx 响应头缓冲区](#长链接的-nginx-响应头缓冲区)。
 
 ### 多域名与动态 IP:端口
 
@@ -284,7 +316,7 @@ JSON 和环境变量都在启动时读取，修改后需要重启；二进制重
 
 域名直接填完整地址，多个用逗号分隔，例如 `https://v1.mk,https://d1.mk`（Compose 中写 `LINKVIREL_PUBLIC_BASE_URLS: "https://v1.mk,https://d1.mk"`）。也兼容 JSON 数组 `["https://v1.mk","https://d1.mk"]`、漏写引号的 `[https://v1.mk]`、外层多余的引号和中文逗号。每个地址必须带 `http://` 或 `https://`，只能包含协议、域名和可选端口，不能带路径，否则拒绝启动。
 
-其他 JSON 字段对应 `LINKVIREL_` 加大写字段名，例如 `cache_capacity` 对应 `LINKVIREL_CACHE_CAPACITY`，`host` 对应 `LINKVIREL_HOST`，日志级别为 `LINKVIREL_LOG_FILTER`。以 `LINKVIREL_` 开头但不认识的键会让程序拒绝启动，便于发现拼写错误。不要把真实凭据提交到仓库。
+其他 JSON 字段对应 `LINKVIREL_` 加大写字段名，例如 `cache_capacity` 对应 `LINKVIREL_CACHE_CAPACITY`，`host` 对应 `LINKVIREL_HOST`，日志级别为 `LINKVIREL_LOG_FILTER`，长链接字符数上限为 `LINKVIREL_MAX_LONG_URL_CHARS`（省略时为 8192）。以 `LINKVIREL_` 开头但不认识的键会让程序拒绝启动，便于发现拼写错误。不要把真实凭据提交到仓库。
 
 ## Redis 兼容、多实例与缓存
 
@@ -338,7 +370,7 @@ curl -i http://127.0.0.1:28765/api/short \
 
 | 字段 | 说明 |
 | --- | --- |
-| `longUrl` | 必填字符串。可传原始 HTTP(S) URL，或该 URL 的 UTF-8 标准 Base64 编码（不是 URL-safe Base64）。解码后最多 8192 字符，不可指向短链服务自身。 |
+| `longUrl` | 必填字符串。可传原始 HTTP(S) URL，或该 URL 的 UTF-8 标准 Base64 编码（不是 URL-safe Base64）。按原始或解码后的整条 URL 计数，上限由 [`max_long_url_chars`](#自定义长链接字符数上限) 决定（默认 8192）；不可指向短链服务自身。 |
 | `shortKey` | 可选字符串。省略或传 `""` 时自动生成 7 位字母数字短码。自定义短码区分大小写，允许 `A–Z`、`a–z`、`0–9`、`-`、`_`，长度 1–20；不能使用 `short`、`api`、`admin`，也不能覆盖现有短码。 |
 | `ttlSecs` | 可选整数，有效期秒数。省略或传 `null` 时使用 `short_ttl_secs`（默认永久）。取值 1 到上限：`short_ttl_secs` 为 `0` 时上限 100 年（`3153600000`），否则上限就是 `short_ttl_secs`，即只能比默认更短。超出范围按参数校验失败处理。 |
 
@@ -388,6 +420,7 @@ curl -I -L --max-redirs 5 -A 'Stash/5.0.0' http://127.0.0.1:28765/demo
 Ubuntu Redis 可执行入口回归说明见 [CI 修复记录](https://github.com/youshandefeiyang/Linkvirel/blob/HEAD/docs/ci-executable-resolution.md)。
 
 ```bash
+node --test scripts/test_clipboard.cjs
 cargo fmt --all -- --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --locked
